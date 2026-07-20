@@ -25,6 +25,9 @@ test_updates_from_template() {
   
   # Modify a template file to simulate customization
   echo "<!-- CUSTOMIZATION -->" >> "$test_web_root/mytestsite/site/pages/index.md"
+  mkdir -p "$test_web_root/mytestsite/scripts"
+  printf '%s\n' '#!/bin/sh' 'echo managed build' > "$test_web_root/mytestsite/scripts/deployments-build"
+  chmod +x "$test_web_root/mytestsite/scripts/deployments-build"
   
   # Verify customization exists
   grep -q "CUSTOMIZATION" "$test_web_root/mytestsite/site/pages/index.md" || {
@@ -51,6 +54,18 @@ test_updates_from_template() {
   # Verify site.conf is preserved
   [ -f "$test_web_root/mytestsite/site.conf" ] || {
     TEST_FAILURE_REASON="site.conf not preserved"
+    return 1
+  }
+  [ -x "$test_web_root/mytestsite/scripts/deployments-build" ] || {
+    TEST_FAILURE_REASON="site-specific deployments-build was not preserved"
+    return 1
+  }
+  [ -d "$test_web_root/mytestsite/site/static/themes" ] || {
+    TEST_FAILURE_REASON="shared themes were not copied into the refreshed site"
+    return 1
+  }
+  [ ! -L "$test_web_root/mytestsite/site/static/themes" ] || {
+    TEST_FAILURE_REASON="shared themes must not become a machine-local symlink"
     return 1
   }
   
@@ -83,6 +98,27 @@ test_preserves_uploads() {
   }
   
   # Cleanup
+  rm -rf "$test_web_root"
+}
+
+test_updates_dotted_site_name() {
+  skip-if-compiled || return $?
+
+  test_web_root=$(temp-dir web-wizardry-test)
+  export WEB_WIZARDRY_ROOT="$test_web_root"
+
+  WIZARDRY_DIR="$ROOT_DIR" run_spell spells/web/create-from-template mytestsite demo
+  assert_success
+  mv "$test_web_root/mytestsite" "$test_web_root/desk.example.com"
+  echo "<!-- CUSTOMIZATION -->" >> "$test_web_root/desk.example.com/site/pages/index.md"
+
+  WIZARDRY_DIR="$ROOT_DIR" run_spell spells/web/update-from-template desk.example.com --force
+  assert_success
+  if grep -q "CUSTOMIZATION" "$test_web_root/desk.example.com/site/pages/index.md"; then
+    TEST_FAILURE_REASON="dotted site name was not refreshed from its template"
+    return 1
+  fi
+
   rm -rf "$test_web_root"
 }
 
@@ -268,6 +304,7 @@ EOF
 run_test_case "update-from-template shows help" test_help
 run_test_case "update-from-template updates files from template" test_updates_from_template
 run_test_case "update-from-template preserves uploads" test_preserves_uploads
+run_test_case "update-from-template accepts dotted site names" test_updates_dotted_site_name
 run_test_case "update-from-template fails for nonexistent site" test_fails_for_nonexistent_site
 run_test_case "update-from-template resolves templates from web" test_update_uses_web_template_directory
 run_test_case "update-from-template refreshes requirements file" test_update_refreshes_requirements_file

@@ -141,8 +141,8 @@ if [ -z "$site_name" ]; then
 fi
 
 case "$site_name" in
-  ""|*[!a-zA-Z0-9_-]*)
-    die 2 "update-from-template: invalid site name (use alphanumeric, dash, underscore only)"
+  ""|.|..|*[!a-zA-Z0-9._-]*)
+    die 2 "update-from-template: invalid site name (use alphanumeric, dot, dash, underscore only)"
     ;;
 esac
 
@@ -306,6 +306,11 @@ step "Updating site '$site_name' from template '$template'..."
 # Backup site.conf temporarily
 temp_conf=$(temp-file site-conf)
 cp "$SITE_DIR/site.conf" "$temp_conf"
+temp_deployments_build=''
+if [ -f "$SITE_DIR/scripts/deployments-build" ]; then
+  temp_deployments_build=$(temp-file deployments-build)
+  cp "$SITE_DIR/scripts/deployments-build" "$temp_deployments_build"
+fi
 
 # Remove old template files (but preserve uploads and build)
 info "Removing old template files..."
@@ -357,11 +362,11 @@ if [ -n "$template_static_dir" ] && [ -d "$template_static_dir" ]; then
   copy_template_component_entries "$template_static_dir" "$SITE_DIR/site/static" themes
 fi
 
-# Point each site at the shared theme catalog.
+# Copy the shared theme catalog so the refreshed site remains portable.
 if [ -d "$shared_theme_dir" ]; then
   mkdir -p "$SITE_DIR/site/static"
   rm -rf "$SITE_DIR/site/static/themes"
-  ln -s "$shared_theme_dir" "$SITE_DIR/site/static/themes"
+  copy_template_component_entries "$shared_theme_dir" "$SITE_DIR/site/static/themes" ''
 fi
 
 if [ -n "$template_includes_dir" ] && [ -d "$template_includes_dir" ]; then
@@ -378,6 +383,11 @@ fi
 
 if [ -d "$template_dir/scripts" ]; then
   copy_template_component_entries "$template_dir/scripts" "$SITE_DIR/scripts" ''
+fi
+if [ -n "$temp_deployments_build" ]; then
+  mkdir -p "$SITE_DIR/scripts"
+  cp "$temp_deployments_build" "$SITE_DIR/scripts/deployments-build"
+  chmod +x "$SITE_DIR/scripts/deployments-build"
 fi
 
 if [ -d "$template_dir/seed" ]; then
