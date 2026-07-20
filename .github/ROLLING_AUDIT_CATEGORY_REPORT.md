@@ -1,7 +1,8 @@
 # Rolling Audit Category Report
 
 ## Status
-- Snapshot date: 2026-06-13
+- Historical baseline snapshot date: 2026-06-13
+- Current read-only refresh: 2026-07-19, observed against current working-tree source without claiming a clean-tree revision
 - Scope: current audited Wizardry-family repos and built-in `wizardry-apps` surfaces already covered by the rolling audit
 - Purpose: keep a category-first remediation map so the fix-it phase can proceed problem-by-problem instead of app-by-app
 - Source of truth:
@@ -9,6 +10,29 @@
   - repo-local `ROLLING_AUDIT.md` reports
   - `.github/ROLLING_AUDIT_RESULTS.md` for built-in `wizardry-apps` app surfaces
 - First-pass coverage is complete for the currently tracked Wizardry-family scope.
+- The historical category sections below remain baseline evidence. The refresh delta is authoritative where it conflicts with an older count or classification.
+
+## 2026-07-19 Refresh Delta
+
+### `osascript-boundary-unquarantined`
+- Severity: high
+- Affected: `wizardry`, `forge`, `wizardry-desktop`, `bellheim`, `binder`, `book-club`, `counterspell`, `dictator`, `hegelizer`, `matchbook`, `pieplate`, `pleroma`, and `simplerchat`.
+- Evidence: direct source invocations remain outside a named Theurgy-owned capability boundary.
+- Direction: retain only last-resort macOS-only behavior through structured, allowlisted Theurgy capabilities; record exact paths and re-audit triggers in each local ledger.
+
+### `python-exception-undocumented`
+- Severity: high
+- Refresh: add `pieplate`. Its ledger says Python is absent, while both session-state launchers execute `scripts/pieplate-session-state-fallback.py`.
+- Related core evidence: Wizardry itself has direct helper invocations in `spells/web/build` and `spells/web/fix-site-security`; that evidence belongs in the core audit ledger rather than being silently omitted.
+
+### `tests-not-under-dot-tests`
+- Severity: medium
+- Refresh: `hegelizer` and `pleroma` retain runnable `app/tests/` entrypoints; Pleroma CI invokes those paths directly.
+
+### `audit-surface-stale`
+- Severity: high
+- Refresh: Wizardry's Round 1 report says no Python/non-shell surfaces exist; Wizardry Apps Pass 2 says most apps lack local AI ledgers even though all current app repos have them; Pieplate's ledger denies a live Python fallback.
+- Direction: audit findings must record an observation date, source revision, direct evidence, and re-audit trigger before they can be treated as current truth.
 
 ## Highest-Priority Categories
 

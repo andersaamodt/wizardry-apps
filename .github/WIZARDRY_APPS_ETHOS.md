@@ -48,6 +48,7 @@
 - User input never gains direct control over executable names or free-form argv vectors.
 - Keep the bridge contract explicit and inspectable in app code.
 - Prefer least-complex designs that are auditable by reading one file.
+- `osascript` is not an app or shell primitive. A macOS-only feature may use it only as a last resort through a named, allowlisted Theurgy capability with structured arguments, explicit result states, a local exception-ledger entry, and a re-audit trigger.
 
 ## Architecture and Delivery
 - Minimal moving parts beat framework-heavy abstractions.

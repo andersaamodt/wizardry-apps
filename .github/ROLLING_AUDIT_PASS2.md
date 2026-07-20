@@ -9,6 +9,14 @@
 - Started: 2026-06-13
 - Phase: audit and standards preparation only
 - Fix-it phase: not started
+- Refresh: 2026-07-19 read-only evidence pass completed across all tracked repositories and built-in app surfaces.
+- Freshness rule: the prior app-ledger and local-doc classifications are historical baseline evidence; current findings must cite observation date, source revision, direct evidence, and re-audit trigger.
+
+## 2026-07-19 Refresh Delta
+- Every current app repository has `.github/AI_DOCS.md`; prior "missing ledger" findings are historical and must not be reported as current without re-evidence.
+- `pieplate` has an active Python session-state fallback despite its ledger claiming Python is absent.
+- `hegelizer` and `pleroma` retain runnable tests outside `.tests/`; Pleroma CI invokes `app/tests/` directly.
+- Direct `osascript` calls remain across Wizardry core and multiple cross-platform apps. The retained macOS-only behavior must move through named, allowlisted Theurgy capabilities or become explicit approved exceptions.
 
 ## Pass 2 Rules
 - Do not remediate app code during this pass unless the user explicitly switches to fix-it work.

@@ -215,9 +215,35 @@ categories:
       - book-club
       - dictator
       - fauxzilla
+      - pieplate
     approved_exceptions: []
     evidence_refs: []
     fix_strategy: Replace Python where not justified or document the retained runtime/tooling boundary explicitly; resolved for current Serenity runtime source.
+
+  - id: osascript-boundary-unquarantined
+    title: Direct AppleScript automation escapes the Theurgy-owned macOS boundary
+    policy_axes:
+      - Language And Boundary Discipline
+      - Native And Host Boundary Discipline
+      - Documentation And Auditability
+    default_severity: high
+    affected_apps:
+      - forge
+      - wizardry-desktop
+      - bellheim
+      - binder
+      - book-club
+      - counterspell
+      - dictator
+      - hegelizer
+      - matchbook
+      - pieplate
+      - pleroma
+      - simplerchat
+      - wizardry
+    approved_exceptions: []
+    evidence_refs: []
+    fix_strategy: Move retained macOS-only behavior behind a named, allowlisted Theurgy capability with structured arguments and explicit result states; otherwise remove the direct call and document the migration trigger.
 
   - id: theme-catalog-hardcoded
     title: Theme picker uses a hardcoded list instead of the real Wizardry theme set
@@ -467,7 +493,10 @@ categories:
     policy_axes:
       - Documentation And Auditability
     default_severity: medium
-    affected_apps: []
+    affected_apps:
+      - pieplate
+      - wizardry
+      - wizardry-apps
     approved_exceptions: []
     evidence_refs: []
     fix_strategy: Revalidate or regenerate the audit surface from current source before treating it as active evidence.
