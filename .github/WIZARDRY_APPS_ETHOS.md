@@ -49,6 +49,7 @@
 - Keep the bridge contract explicit and inspectable in app code.
 - Prefer least-complex designs that are auditable by reading one file.
 - `osascript` is not an app or shell primitive. A macOS-only feature may use it only as a last resort through a named, allowlisted Theurgy capability with structured arguments, explicit result states, a local exception-ledger entry, and a re-audit trigger.
+- A capability migration declares its portable, unsupported, or manual fallback and removes the replaced package, release, generated-artifact, and proof references.
 
 ## Architecture and Delivery
 - Minimal moving parts beat framework-heavy abstractions.
