@@ -2809,15 +2809,11 @@ macos_bundle_has_identifier() {
 macos_app_is_running() {
   app_name=${1-}
   [ -n "$app_name" ] || return 1
-  command -v osascript >/dev/null 2>&1 || return 1
+  theurgy_macos_ui=${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui
+  [ -x "$theurgy_macos_ui" ] || return 1
 
   running=$(
-    osascript \
-      -e "if application \"$app_name\" is running then" \
-      -e 'return "yes"' \
-      -e 'else' \
-      -e 'return "no"' \
-      -e 'end if' 2>/dev/null || printf 'no'
+    "$theurgy_macos_ui" app-is-running "$app_name" 2>/dev/null || printf 'no'
   )
   [ "$running" = "yes" ]
 }
@@ -3038,11 +3034,8 @@ stop_desktop_instances_for_slug() {
     dist_root="$workbench_root/dist"
   fi
 
-  if [ "$os_name" = "darwin" ] && [ -n "$app_name" ] && [ "$skip_gui_quit" != "1" ] && command -v osascript >/dev/null 2>&1; then
-    osascript \
-      -e "if application \"$app_name\" is running then" \
-      -e "tell application \"$app_name\" to quit" \
-      -e "end if" >/dev/null 2>&1 || true
+  if [ "$os_name" = "darwin" ] && [ -n "$app_name" ] && [ "$skip_gui_quit" != "1" ] && [ -x "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" ]; then
+    "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" quit-app "$app_name" >/dev/null 2>&1 || true
   fi
 
   if command -v pkill >/dev/null 2>&1; then
@@ -5787,19 +5780,8 @@ pick_directory_under_workspace() {
   prompt=${2-Choose folder}
   os_name=$(os_id)
 
-  if [ "$os_name" = "darwin" ] && command -v osascript >/dev/null 2>&1; then
-    osascript - "$workspace_abs" "$prompt" <<'OSA' 2>/dev/null || true
-on run argv
-  set defaultDir to POSIX file (item 1 of argv)
-  set dialogPrompt to item 2 of argv
-  try
-    set chosenFolder to choose folder with prompt dialogPrompt default location defaultDir
-    return POSIX path of chosenFolder
-  on error number -128
-    return ""
-  end try
-end run
-OSA
+  if [ "$os_name" = "darwin" ] && [ -x "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" ]; then
+    "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" choose-folder "$workspace_abs" "$prompt" 2>/dev/null || true
     return 0
   fi
 

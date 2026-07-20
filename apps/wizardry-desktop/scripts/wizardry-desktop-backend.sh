@@ -2059,36 +2059,10 @@ cmd_open_menu_terminal() {
   fi
   command_output=$(sanitize_value "$command_text")
 
-  if [ "$(platform_id)" != "darwin" ] || ! command -v osascript >/dev/null 2>&1; then
-    printf 'mode=%s\n' "manual"
-    printf 'command=%s\n' "$command_output"
-    printf '%s\n' "Automatic terminal launch is unavailable on this platform."
-    record_watch "app" "menu:terminal:$name" "wizardry-core" "manual"
-    return
-  fi
-
-  terminal_line="cd $(shell_quote "$HOME"); $command_text"
-  if osascript - "$terminal_line" <<'OSA' >/dev/null 2>&1
-on run argv
-  set cmd to item 1 of argv
-  tell application "Terminal"
-    activate
-    do script cmd
-  end tell
-end run
-OSA
-  then
-    printf 'mode=%s\n' "terminal"
-    printf 'command=%s\n' "$command_output"
-    printf '%s\n' "Opened Terminal and sent command."
-    record_watch "app" "menu:terminal:$name" "wizardry-core" "ok"
-    return
-  fi
-
   printf 'mode=%s\n' "manual"
   printf 'command=%s\n' "$command_output"
-  printf '%s\n' "Terminal automation failed; run command manually."
-  record_watch "app" "menu:terminal:$name" "wizardry-core" "failed:osascript"
+  printf '%s\n' "Run this command in your preferred terminal."
+  record_watch "app" "menu:terminal:$name" "wizardry-core" "manual"
 }
 
 run_terminal_command() {
@@ -2104,36 +2078,10 @@ run_terminal_command() {
   }
   command_output=$(sanitize_value "$command_text")
 
-  if [ "$(platform_id)" != "darwin" ] || ! command -v osascript >/dev/null 2>&1; then
-    printf 'mode=%s\n' "manual"
-    printf 'command=%s\n' "$command_output"
-    printf '%s\n' "Automatic terminal launch is unavailable on this platform."
-    record_watch "app" "$source" "$app" "manual"
-    return 0
-  fi
-
-  terminal_line="cd $(shell_quote "$HOME"); $command_text"
-  if osascript - "$terminal_line" <<'OSA' >/dev/null 2>&1
-on run argv
-  set cmd to item 1 of argv
-  tell application "Terminal"
-    activate
-    do script cmd
-  end tell
-end run
-OSA
-  then
-    printf 'mode=%s\n' "terminal"
-    printf 'command=%s\n' "$command_output"
-    printf '%s\n' "Opened Terminal and sent command."
-    record_watch "app" "$source" "$app" "ok"
-    return 0
-  fi
-
   printf 'mode=%s\n' "manual"
   printf 'command=%s\n' "$command_output"
-  printf '%s\n' "Terminal automation failed; run command manually."
-  record_watch "app" "$source" "$app" "failed:osascript"
+  printf '%s\n' "Run this command in your preferred terminal."
+  record_watch "app" "$source" "$app" "manual"
 }
 
 resolve_system_command() {

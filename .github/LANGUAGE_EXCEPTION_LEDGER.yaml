@@ -1,0 +1,37 @@
+schema_version: 1
+owner: wizardry-apps
+observed_at: "2026-07-19"
+re_audit_by: "2026-10-19"
+python_entries:
+  - paths:
+      - apps/forge/scripts/forge-backend.sh
+    feature: "Local static hosting for generated workspace web targets."
+    rationale: "The existing Python HTTP server is a development runtime dependency, not hidden application logic."
+    next_action: "Replace with the established Theurgy web runtime when Forge adopts that runtime."
+  - paths:
+      - ../book-club/scripts/verify-nostr-event.py
+      - ../book-club/scripts/run-signed-stonr-roundtrip.py
+      - ../book-club/scripts/run-adversarial-stonr-relay-tests.py
+      - ../book-club/scripts/run-janus-call-smoke.py
+    feature: "Development and adversarial test tooling."
+    rationale: "These scripts are not application runtime paths."
+    next_action: "Keep confined to test entrypoints or convert as their owning test suites are refreshed."
+  - paths:
+      - ../binder/vendor/binder-app/scripts/*.py
+      - ../binder/scripts/binder-native-backend.sh
+    feature: "Vendored Binder engine integration."
+    rationale: "The Python implementation is an external engine boundary."
+    next_action: "Do not modify vendored sources; review at vendor upgrade."
+  - paths:
+      - ../fauxzilla/scripts/fauxzillad.py
+      - ../fauxzilla/lib/fauxzilla-common.sh
+    feature: "Fauxzilla service runtime."
+    rationale: "This remains a declared migration candidate rather than an undocumented exception."
+    next_action: "Move the daemon contract to a compiled Theurgy service before the next audit."
+test_entrypoint_exceptions:
+  - paths:
+      - ../hegelizer/app/tests
+      - ../pleroma/app/tests
+    feature: "Legacy application-local test suites."
+    rationale: "These repositories retain established application test entrypoints outside the shared .tests layout."
+    next_action: "Add a .tests adapter, then relocate the suites at the next test-harness refresh."
