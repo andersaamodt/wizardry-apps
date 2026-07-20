@@ -9151,27 +9151,26 @@ cmd_serve_hosted_web() {
         printf '%s\n' "forge-backend: project app index not found: $workspace_path" >&2
         exit 1
       fi
-      command -v python3 >/dev/null 2>&1 || {
-        printf '%s\n' "forge-backend: python3 is required to serve project hosted web targets" >&2
+      theurgy_static_server=${THEURGY_HOME:-$HOME/theurgy}/spells/serve-static-web
+      [ -x "$theurgy_static_server" ] || {
+        printf '%s\n' "forge-backend: Theurgy static web server is required to serve project hosted web targets" >&2
         exit 1
       }
-      port=$(python3 - <<'PY'
-import socket
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-print(s.getsockname()[1])
-s.close()
-PY
-)
-      web_log="$(forge_workbench_root "$root")/log/hosted-web/workspace-$workspace_slug-python.log"
+      theurgy_port_allocator=${THEURGY_HOME:-$HOME/theurgy}/spells/allocate-local-port
+      [ -x "$theurgy_port_allocator" ] || {
+        printf '%s\n' "forge-backend: Theurgy local-port allocator is required to serve project hosted web targets" >&2
+        exit 1
+      }
+      port=$("$theurgy_port_allocator")
+      web_log="$(forge_workbench_root "$root")/log/hosted-web/workspace-$workspace_slug-theurgy.log"
       mkdir -p "$(dirname "$web_log")"
       if command -v nohup >/dev/null 2>&1; then
-        nohup python3 -m http.server "$port" --bind 127.0.0.1 --directory "$app_dir" >"$web_log" 2>&1 &
+        nohup "$theurgy_static_server" "$app_dir" "$port" >"$web_log" 2>&1 &
       else
-        python3 -m http.server "$port" --bind 127.0.0.1 --directory "$app_dir" >"$web_log" 2>&1 &
+        "$theurgy_static_server" "$app_dir" "$port" >"$web_log" 2>&1 &
       fi
       pid=$!
-      printf 'mode=python-http\n'
+      printf 'mode=theurgy-static\n'
       printf 'site=workspace-%s\n' "$workspace_slug"
       printf 'entry=%s\n' "$app_dir"
       printf 'url=%s\n' "http://127.0.0.1:$port"
