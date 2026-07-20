@@ -9156,20 +9156,29 @@ cmd_serve_hosted_web() {
         printf '%s\n' "forge-backend: Theurgy static web server is required to serve project hosted web targets" >&2
         exit 1
       }
-      theurgy_port_allocator=${THEURGY_HOME:-$HOME/theurgy}/spells/allocate-local-port
-      [ -x "$theurgy_port_allocator" ] || {
-        printf '%s\n' "forge-backend: Theurgy local-port allocator is required to serve project hosted web targets" >&2
-        exit 1
-      }
-      port=$("$theurgy_port_allocator")
       web_log="$(forge_workbench_root "$root")/log/hosted-web/workspace-$workspace_slug-theurgy.log"
       mkdir -p "$(dirname "$web_log")"
+      port_file=$(mktemp "${TMPDIR:-/tmp}/forge-workspace-port.XXXXXX")
+      rm -f "$port_file"
       if command -v nohup >/dev/null 2>&1; then
-        nohup "$theurgy_static_server" "$app_dir" "$port" >"$web_log" 2>&1 &
+        nohup "$theurgy_static_server" "$app_dir" "$port_file" >"$web_log" 2>&1 &
       else
-        "$theurgy_static_server" "$app_dir" "$port" >"$web_log" 2>&1 &
+        "$theurgy_static_server" "$app_dir" "$port_file" >"$web_log" 2>&1 &
       fi
       pid=$!
+      attempts=0
+      while [ ! -s "$port_file" ] && [ "$attempts" -lt 50 ]; do
+        sleep 0.1
+        attempts=$((attempts + 1))
+      done
+      if [ ! -s "$port_file" ]; then
+        kill "$pid" >/dev/null 2>&1 || true
+        rm -f "$port_file"
+        printf '%s\n' "forge-backend: Theurgy static server did not report a port" >&2
+        exit 1
+      fi
+      port=$(cat "$port_file")
+      rm -f "$port_file"
       printf 'mode=theurgy-static\n'
       printf 'site=workspace-%s\n' "$workspace_slug"
       printf 'entry=%s\n' "$app_dir"

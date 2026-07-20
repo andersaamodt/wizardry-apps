@@ -4,10 +4,13 @@ observed_at: "2026-07-19"
 re_audit_by: "2026-10-19"
 python_entries:
   - paths:
-      - apps/forge/scripts/forge-backend.sh
-    feature: "Local static hosting for generated workspace web targets."
-    rationale: "The existing Python HTTP server is a development runtime dependency, not hidden application logic."
-    next_action: "Replace with the established Theurgy web runtime when Forge adopts that runtime."
+      - spells/web/install-python3
+      - spells/web/check-python3
+      - spells/web/diagnose-sse
+      - spells/web/.requirements/python3.conf
+    feature: "Optional deployment prerequisite checks."
+    rationale: "These spells inspect or provision external Python-backed deployment tools."
+    next_action: "Remove them only when their deployment contracts no longer require Python."
   - paths:
       - ../book-club/scripts/verify-nostr-event.py
       - ../book-club/scripts/run-signed-stonr-roundtrip.py
@@ -28,10 +31,3 @@ python_entries:
     feature: "Fauxzilla service runtime."
     rationale: "This remains a declared migration candidate rather than an undocumented exception."
     next_action: "Move the daemon contract to a compiled Theurgy service before the next audit."
-test_entrypoint_exceptions:
-  - paths:
-      - ../hegelizer/app/tests
-      - ../pleroma/app/tests
-    feature: "Legacy application-local test suites."
-    rationale: "These repositories retain established application test entrypoints outside the shared .tests layout."
-    next_action: "Add a .tests adapter, then relocate the suites at the next test-harness refresh."
