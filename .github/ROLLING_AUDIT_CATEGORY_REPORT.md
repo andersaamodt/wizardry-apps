@@ -2,7 +2,7 @@
 
 ## Status
 - Historical baseline snapshot date: 2026-06-13
-- Current read-only refresh: 2026-07-19, observed against current working-tree source without claiming a clean-tree revision
+- Historical source refresh: 2026-07-19, observed against current working-tree source without claiming a clean-tree revision
 - Scope: current audited Wizardry-family repos and built-in `wizardry-apps` surfaces already covered by the rolling audit
 - Purpose: keep a category-first remediation map so the fix-it phase can proceed problem-by-problem instead of app-by-app
 - Source of truth:
@@ -11,6 +11,12 @@
   - `.github/ROLLING_AUDIT_RESULTS.md` for built-in `wizardry-apps` app surfaces
 - First-pass coverage is complete for the currently tracked Wizardry-family scope.
 - The historical category sections below remain baseline evidence. The refresh delta is authoritative where it conflicts with an older count or classification.
+
+## 2026-07-21 Status
+
+- The category counts below are historical evidence, not a current remediation queue.
+- Completed fixes include direct macOS automation quarantine, first-party Python removal, Fauxzilla boundary approval, and the moved Hegelizer and Pleroma test entrypoints.
+- Use the repo-local ledgers and current `AI_DOCS.md` gaps for open work; the remaining findings require runtime, storage, configuration, theme, or host-ownership decisions rather than mechanical cleanup.
 
 ## 2026-07-19 Refresh Delta
 
