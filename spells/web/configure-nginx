@@ -356,6 +356,11 @@ $desk_host_root_rewrite
             rewrite ^/posts/([A-Za-z0-9-]+)/?$ /cgi/blog-open-post?path=posts/\$1 last;
         }
 
+        # Human-readable public and unlisted attachment links.
+        location ~ ^/file/([^/]+)(?:/.*)?$ {
+            rewrite ^/file/([^/]+)(?:/.*)?$ /cgi/blog-file?file_key=\$1 last;
+        }
+
         # Desk moved to desk.andersaamodt.com. Do not keep the retired
         # canonical /desk mount alive or redirect it.
         location ~ ^/desk(?:/.*)?$ {
