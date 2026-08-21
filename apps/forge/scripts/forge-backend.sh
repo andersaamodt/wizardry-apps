@@ -2806,16 +2806,25 @@ macos_bundle_has_identifier() {
   [ "$actual_bundle_id" = "$expected_bundle_id" ]
 }
 
+forge_actuator_command() {
+  if [ -n "${FORGE_ACTUATOR_COMMAND:-}" ]; then
+    printf '%s\n' "$FORGE_ACTUATOR_COMMAND"
+  elif command -v actuator >/dev/null 2>&1; then
+    command -v actuator
+  elif [ -x "$HOME/git/actuator/bin/actuator" ]; then
+    printf '%s\n' "$HOME/git/actuator/bin/actuator"
+  else
+    return 1
+  fi
+}
+
 macos_app_is_running() {
   app_name=${1-}
   [ -n "$app_name" ] || return 1
-  theurgy_macos_ui=${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui
-  [ -x "$theurgy_macos_ui" ] || return 1
+  actuator=$(forge_actuator_command) || return 1
 
-  running=$(
-    "$theurgy_macos_ui" app-is-running "$app_name" 2>/dev/null || printf 'no'
-  )
-  [ "$running" = "yes" ]
+  result=$("$actuator" desktop app-state --app "$app_name" 2>/dev/null || true)
+  printf '%s\n' "$result" | jq -e '.success == true and any(.observations[]?; .kind == "application-state" and .state == "running")' >/dev/null 2>&1
 }
 
 sync_existing_macos_installs_from_bundle() {
@@ -3034,8 +3043,9 @@ stop_desktop_instances_for_slug() {
     dist_root="$workbench_root/dist"
   fi
 
-  if [ "$os_name" = "darwin" ] && [ -n "$app_name" ] && [ "$skip_gui_quit" != "1" ] && [ -x "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" ]; then
-    "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" quit-app "$app_name" >/dev/null 2>&1 || true
+  actuator=$(forge_actuator_command 2>/dev/null || true)
+  if [ "$os_name" = "darwin" ] && [ -n "$app_name" ] && [ "$skip_gui_quit" != "1" ] && [ -n "$actuator" ]; then
+    "$actuator" desktop quit-app --app "$app_name" >/dev/null 2>&1 || true
   fi
 
   if command -v pkill >/dev/null 2>&1; then
