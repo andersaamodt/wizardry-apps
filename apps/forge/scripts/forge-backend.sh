@@ -1941,7 +1941,14 @@ run_native_macos_bundle_command() {
       printf '%s\n' "forge-backend: native macOS bundle command did not create: $bundle" >&2
       return 2
     fi
-    built_exec="$bundle/Contents/MacOS/$app_id"
+    bundle_executable=$(macos_plist_value "$bundle" CFBundleExecutable 2>/dev/null || true)
+    case "$bundle_executable" in
+      ''|.|..|*/*|*\\*)
+        printf '%s\n' "forge-backend: native macOS bundle command produced an invalid CFBundleExecutable" >&2
+        return 2
+        ;;
+    esac
+    built_exec="$bundle/Contents/MacOS/$bundle_executable"
     if [ ! -x "$built_exec" ]; then
       printf '%s\n' "forge-backend: native macOS bundle command did not create executable: $built_exec" >&2
       return 2

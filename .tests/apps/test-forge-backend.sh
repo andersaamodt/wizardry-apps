@@ -72,6 +72,8 @@ grep -F 'cmd_install_workspace_unlocked "$cmd_install_workspace_root" "$cmd_inst
 grep -F 'exec /bin/sh "$SCRIPT_DIR/forge-backend.sh" "$@"' "$test_root/apps/forge/scripts/forge-backend" >/dev/null
 grep -F 'install_out=$(cmd_install_workspace_unlocked "$root" "$workspace_path" "$context" "$host_target")' "$backend" >/dev/null
 grep -F 'resolve_native_macos_package_dir "$root" "$workspace_path" "$workspace_slug"' "$backend" >/dev/null
+grep -F 'macos_plist_value "$bundle" CFBundleExecutable' "$backend" >/dev/null
+grep -F 'built_exec="$bundle/Contents/MacOS/$bundle_executable"' "$backend" >/dev/null
 grep -F '$1 == "macos" {' "$backend" >/dev/null
 grep -F '${XDG_STATE_HOME:-$HOME/.local/state}/$resolve_native_macos_package_workspace_slug/generated/macos' "$backend" >/dev/null
 mic_usage_count=$(grep -F '<key>NSMicrophoneUsageDescription</key><string>This app uses the microphone for local voice input and voice automation commands.</string>' "$backend" | wc -l | tr -d ' ')
