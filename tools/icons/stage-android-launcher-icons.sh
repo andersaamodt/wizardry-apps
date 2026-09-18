@@ -34,6 +34,15 @@ for folder in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi;
   done
 done
 
+# New generator outputs include adaptive layers alongside the legacy densities.
+# Copy both names because hosts may declare either icon or roundIcon.
+if [ -f "$icons_dir/mipmap-anydpi-v26/ic_launcher.xml" ]; then
+  for folder in drawable drawable-nodpi mipmap-anydpi-v26; do
+    mkdir -p "$res_dir/$folder"
+    cp -R "$icons_dir/$folder/." "$res_dir/$folder/"
+  done
+fi
+
 for folder in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
   mkdir -p "$res_dir/$folder"
   for icon_name in ic_launcher.png ic_launcher_round.png; do

@@ -6,6 +6,7 @@ case "${1-}" in
 Usage: generate-platform-icons.sh INPUT_IMAGE PROJECT_DIR [--squircle|--plain]
 
 Generates normalized icon assets for Forge across supported platforms.
+Android includes legacy PNGs and unmasked adaptive resources (API 26+).
 USAGE
   exit 0
   ;;
@@ -171,39 +172,18 @@ if [ "$input_h" -lt "$input_min" ]; then
   input_min=$input_h
 fi
 
-trimmed_max=$trimmed_w
-trimmed_min=$trimmed_w
-if [ "$trimmed_h" -gt "$trimmed_max" ]; then
-  trimmed_max=$trimmed_h
-fi
-if [ "$trimmed_h" -lt "$trimmed_min" ]; then
-  trimmed_min=$trimmed_h
-fi
-
 input_square_pct=0
-trimmed_square_pct=0
-trim_w_pct=0
-trim_h_pct=0
 if [ "$input_max" -gt 0 ]; then
   input_square_pct=$((input_min * 100 / input_max))
-fi
-if [ "$trimmed_max" -gt 0 ]; then
-  trimmed_square_pct=$((trimmed_min * 100 / trimmed_max))
-fi
-if [ "$input_w" -gt 0 ]; then
-  trim_w_pct=$((trimmed_w * 100 / input_w))
-fi
-if [ "$input_h" -gt 0 ]; then
-  trim_h_pct=$((trimmed_h * 100 / input_h))
 fi
 
 case "$input_opaque" in
   true|True)
-    if [ "$input_square_pct" -ge 96 ] \
-      && [ "$trimmed_square_pct" -ge 96 ] \
-      && [ "$trim_w_pct" -ge 96 ] \
-      && [ "$trim_h_pct" -ge 96 ]; then
+    if [ "$input_square_pct" -ge 96 ]; then
       full_bleed_mode=1
+      # An opaque square is already composed. Preserve intentional flat margins
+      # rather than letting -trim enlarge its subject or discard the background.
+      magick "$input_image" -auto-orient "$trimmed_source"
     fi
     ;;
 esac
@@ -338,13 +318,54 @@ android_resize 96 mipmap-xhdpi
 android_resize 144 mipmap-xxhdpi
 android_resize 192 mipmap-xxxhdpi
 
+# Keep the artwork unmasked: Android owns the launcher shape. Map the square
+# into the central 72dp viewport of its 108dp adaptive layer.
+mkdir -p "$android_dir/drawable-nodpi" "$android_dir/drawable" "$android_dir/mipmap-anydpi-v26"
+magick "$input_image" -auto-orient -background none -alpha on \
+  -resize 1024x1024 -gravity center -extent 1024x1024 \
+  "$android_dir/drawable-nodpi/ic_launcher_artwork.png"
+android_background='#FFFFFF'
+if [ "$full_bleed_mode" -eq 1 ]; then
+  android_background=$(magick "$input_image" -auto-orient -alpha off -depth 8 \
+    -format '#%[hex:p{0,0}]' info:)
+fi
+cat > "$android_dir/drawable/ic_launcher_background.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+  <solid android:color="$android_background" />
+</shape>
+XML
+cat > "$android_dir/drawable/ic_launcher_foreground.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="16.666667%">
+  <bitmap android:src="@drawable/ic_launcher_artwork" android:gravity="fill" android:filter="true" />
+</inset>
+XML
+cat > "$android_dir/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@drawable/ic_launcher_background" />
+  <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+XML
+cp "$android_dir/mipmap-anydpi-v26/ic_launcher.xml" "$android_dir/mipmap-anydpi-v26/ic_launcher_round.xml"
+
+# iOS applies its own mask and requires an opaque square, unlike macOS.
+ios_master="$tmp_dir/ios-master.png"
+if [ "$full_bleed_mode" -eq 1 ]; then
+  magick "$input_image" -auto-orient -resize 1024x1024 \
+    -background white -gravity center -extent 1024x1024 -alpha remove -alpha off "$ios_master"
+else
+  magick "$territory_master" -background white -alpha remove -alpha off "$ios_master"
+fi
+
 ios_icon() {
   point=$1
   scale=$2
   idiom=$3
   filename=$4
   pixels=$(awk "BEGIN { printf \"%d\", ($point * $scale) + 0.5 }")
-  magick "$apple_base" -resize "${pixels}x${pixels}" "$ios_dir/$filename"
+  magick "$ios_master" -resize "${pixels}x${pixels}" "$ios_dir/$filename"
   printf '      {\n'
   printf '        "size": "%sx%s",\n' "$point" "$point"
   printf '        "idiom": "%s",\n' "$idiom"
