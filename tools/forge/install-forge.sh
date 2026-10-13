@@ -356,11 +356,76 @@ macos_bundle_same_install_identity() {
   ensure_macos_bundle_signature "$dest_bundle" >/dev/null 2>&1
 }
 
+# Prepare beside the destination. Error diagnostics preserve recovery location.
+forge_replace_bundle() (
+  forge_tx_source=$1;forge_tx_target=$2;forge_tx_privileged=${3:-0}
+  forge_tx_backup="$forge_tx_target.previous"
+  forge_tx_stage='';forge_tx_reason=prepare_failed;forge_tx_release_lock=0
+  forge_tx_fs() {
+    if [ "$forge_tx_privileged" = 1 ];then sudo "$@";else "$@";fi
+  }
+  forge_tx_fail() {
+    case "$forge_tx_reason" in rollback_failed|rollback_blocked) ;; *) forge_tx_release_lock=1 ;; esac
+    printf 'forge-install: reason=%s backup_path=%s\n' "$forge_tx_reason" "$forge_tx_backup" >&2
+    return 1
+  }
+  forge_tx_restore() {
+    if [ "$forge_tx_had_target" = 0 ];then forge_tx_reason=commit_failed_no_previous;return 1;fi
+    if forge_tx_fs test -e "$forge_tx_target" || forge_tx_fs test -L "$forge_tx_target";then
+      forge_tx_reason=rollback_blocked
+    elif forge_tx_fs mv "$forge_tx_backup" "$forge_tx_target";then
+      forge_tx_reason="${forge_tx_failure}_restored"
+    else
+      forge_tx_reason=rollback_failed
+    fi
+    return 1
+  }
+  forge_tx_parent=$(dirname "$forge_tx_target")
+  forge_tx_fs mkdir -p "$forge_tx_parent" || { forge_tx_fail;return 1; }
+  forge_tx_lock="$forge_tx_parent/.$(basename "$forge_tx_target").forge-lock"
+  if ! forge_tx_fs mkdir "$forge_tx_lock" 2>/dev/null;then forge_tx_reason=install_locked;forge_tx_fail;return 1;fi
+  # Abrupt exits retain the lock. Only an observed normal result releases it.
+  trap '[ -z "$forge_tx_stage" ] || forge_tx_fs rm -rf "$forge_tx_stage"; if [ "$forge_tx_release_lock" = 1 ];then forge_tx_fs rmdir "$forge_tx_lock";fi' 0
+  if forge_tx_fs test -L "$forge_tx_target";then forge_tx_reason=linked_install_unsupported;forge_tx_fail;return 1;fi
+  if forge_tx_fs test -e "$forge_tx_backup" || forge_tx_fs test -L "$forge_tx_backup";then forge_tx_reason=backup_exists;forge_tx_fail;return 1;fi
+  forge_tx_stage=$(forge_tx_fs mktemp -d "$forge_tx_parent/.forge-install.XXXXXX") || { forge_tx_fail;return 1; }
+  trap 'exit 1' HUP INT TERM
+  forge_tx_payload="$forge_tx_stage/payload.app"
+  if [ "$forge_tx_privileged" = 1 ];then
+    if command -v ditto >/dev/null 2>&1;then
+      forge_tx_fs ditto --norsrc --noextattr --noqtn --noacl "$forge_tx_source" "$forge_tx_payload" || { forge_tx_fail;return 1; }
+    else
+      forge_tx_fs env COPYFILE_DISABLE=1 cp -R "$forge_tx_source" "$forge_tx_payload" || { forge_tx_fail;return 1; }
+    fi
+  else
+    copy_macos_bundle_contents "$forge_tx_source" "$forge_tx_payload" || { forge_tx_fail;return 1; }
+  fi
+  if ! ensure_macos_bundle_signature "$forge_tx_payload" || ! macos_bundle_launch_policy_usable "$forge_tx_payload";then
+    forge_tx_reason=validation_failed_before_commit;forge_tx_fail;return 1
+  fi
+  forge_tx_had_target=0
+  if forge_tx_fs test -e "$forge_tx_target";then
+    forge_tx_had_target=1
+    forge_tx_fs mv "$forge_tx_target" "$forge_tx_backup" || { forge_tx_reason=backup_failed;forge_tx_fail;return 1; }
+  fi
+  forge_tx_failure=commit_failed
+  if ! forge_tx_fs mv "$forge_tx_payload" "$forge_tx_target";then
+    forge_tx_restore || :;forge_tx_fail;return 1
+  fi
+  if ! ensure_macos_bundle_signature "$forge_tx_target" || ! macos_bundle_launch_policy_usable "$forge_tx_target";then
+    forge_tx_failure=validation_failed
+    if forge_tx_fs mv "$forge_tx_target" "$forge_tx_stage/rejected.app";then forge_tx_restore || :;else forge_tx_reason=rollback_failed;fi
+    forge_tx_fail;return 1
+  fi
+  # A previous installed artifact is retained, including its original metadata.
+  if ! forge_tx_fs rmdir "$forge_tx_lock";then forge_tx_reason=lock_cleanup_failed;forge_tx_fail;forge_tx_release_lock=0;return 1;fi
+  return 0
+)
+
 install_macos_bundle() {
   target=$1
-  stage_root="$(forge_install_staging_root)/app-forge-app"
-  rm -rf "$stage_root"
-  mkdir -p "$stage_root"
+  mkdir -p "$(forge_install_staging_root)" || return 1
+  stage_root=$(mktemp -d "$(forge_install_staging_root)/app-forge-app.XXXXXX") || return 1
   stage_bundle="$stage_root/App Forge.app"
   target_parent=$(dirname "$target")
   target_base=${target##*/}
@@ -390,86 +455,16 @@ install_macos_bundle() {
     return 0
   fi
 
-  if [ -w "$target_parent" ] || [ ! -e "$target_parent" ]; then
-    mkdir -p "$target_parent"
-    rm -rf "$target_stage"
-    copy_macos_bundle_contents "$stage_bundle" "$target_stage" || {
-      rm -rf "$target_stage"
-      rm -rf "$stage_root"
-      return 1
-    }
-    backup_target="$target.previous"
-    rm -rf "$backup_target"
-    if [ -e "$target" ]; then
-      mv "$target" "$backup_target" || {
-        rm -rf "$target_stage"
-        rm -rf "$stage_root"
-        return 1
-      }
-    fi
-    mv "$target_stage" "$target" || {
-      [ ! -e "$backup_target" ] || mv "$backup_target" "$target" >/dev/null 2>&1 || true
-      rm -rf "$target_stage"
-      rm -rf "$stage_root"
-      return 1
-    }
-    if ! ensure_macos_bundle_signature "$target" || ! macos_bundle_launch_policy_usable "$target"; then
-      rm -rf "$target" >/dev/null 2>&1 || true
-      [ ! -e "$backup_target" ] || mv "$backup_target" "$target" >/dev/null 2>&1 || true
-      rm -rf "$stage_root"
-      return 1
-    fi
-    rm -rf "$backup_target"
-    rm -rf "$stage_root"
-    printf '%s\n' "$target"
-    return 0
+  privileged=0
+  if [ ! -w "$target_parent" ] && [ -e "$target_parent" ];then
+    command -v sudo >/dev/null 2>&1 || { rm -rf "$stage_root";return 1; }
+    privileged=1
   fi
-
-  if command -v sudo >/dev/null 2>&1; then
-    set +e
-    if command -v ditto >/dev/null 2>&1; then
-      sudo mkdir -p "$target_parent" && sudo rm -rf "$target_stage" && sudo ditto --norsrc --noextattr --noqtn --noacl "$stage_bundle" "$target_stage"
-    else
-      sudo mkdir -p "$target_parent" && sudo rm -rf "$target_stage" && sudo COPYFILE_DISABLE=1 cp -R "$stage_bundle" "$target_stage"
-    fi
-    sudo_rc=$?
-    set -e
-    if [ "$sudo_rc" -eq 0 ]; then
-      backup_target="$target.previous"
-      if ! sudo rm -rf "$backup_target" >/dev/null 2>&1; then
-        sudo rm -rf "$target_stage" >/dev/null 2>&1 || true
-        rm -rf "$stage_root"
-        return 1
-      fi
-      if sudo test -e "$target"; then
-        if ! sudo mv "$target" "$backup_target"; then
-          sudo rm -rf "$target_stage" >/dev/null 2>&1 || true
-          rm -rf "$stage_root"
-          return 1
-        fi
-      fi
-      if ! sudo mv "$target_stage" "$target"; then
-        sudo test ! -e "$backup_target" || sudo mv "$backup_target" "$target" >/dev/null 2>&1 || true
-        sudo rm -rf "$target_stage" >/dev/null 2>&1 || true
-        rm -rf "$stage_root"
-        return 1
-      fi
-      if ! ensure_macos_bundle_signature "$target" || ! macos_bundle_launch_policy_usable "$target"; then
-        sudo rm -rf "$target" >/dev/null 2>&1 || true
-        sudo test ! -e "$backup_target" || sudo mv "$backup_target" "$target" >/dev/null 2>&1 || true
-        rm -rf "$stage_root"
-        return 1
-      fi
-      sudo rm -rf "$backup_target" >/dev/null 2>&1 || true
-      rm -rf "$stage_root"
-      printf '%s\n' "$target"
-      return 0
-    fi
-    sudo rm -rf "$target_stage" >/dev/null 2>&1 || true
-  fi
-
+  install_status=0
+  forge_replace_bundle "$stage_bundle" "$target" "$privileged" || install_status=$?
   rm -rf "$stage_root"
-  return 1
+  [ "$install_status" = 0 ] || return "$install_status"
+  printf '%s\n' "$target"
 }
 
 cleanup_alternate_macos_bundle() {
@@ -509,12 +504,8 @@ case "$os" in
     fi
 
     if ! installed_app=$(install_macos_bundle "$target_app"); then
-      fallback_target="$home_dir/Applications/App Forge.app"
-      installed_app=$(install_macos_bundle "$fallback_target") || {
-        printf '%s\n' "install-forge: failed to install macOS app bundle" >&2
-        exit 1
-      }
-      fallback_used=1
+      printf '%s\n' "install-forge: installation failed; inspect the reported recovery location before retrying" >&2
+      exit 1
     fi
 
     printf '%s\n' "installed_command=$shim"

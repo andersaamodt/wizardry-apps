@@ -86,3 +86,29 @@
 - Keep bullets to short one-liners when possible.
 - Keep guidance concrete, testable, and path-specific.
 - Add new policy where agents will actually look first.
+
+## Isolated app-action host slice — 2026-10-10
+
+`__wizardry_host_app_action` uses the existing argv bridge. The host resolves only `scripts/app-actions.sh` inside its trusted current-app root, then invokes `/bin/sh` with literal arguments. Apps own closed action sets; the frontend cannot provide a backend executable, project root or working directory. Shared `apps/.host/shared/app-action.h` owns path resolution; existing native C/Objective-C integration is the boundary. A missing, escaping or non-file handler returns an error.
+
+Serenity exposes `home-dir`, `read-text`, `list-directory` and `write-text-base64` with exact argument counts. The three built-ins and both web reference starters also use the fixed action route; app adapters own their backend layout. A compiled headless fixture and Mac compile/link pass; Linux full-host build requires absent GTK/WebKit dependencies, and installed GUI acceptance is unverified. Existing bridge permissions are unchanged. The Mac build cache watches the shared header; `.tests/apps/test-app-action-host-cache.sh` proves invalidation.
+
+The compiled app-action test fixture uses one stable external scratch executable (`.tests/apps/prepare-app-action-fixture.sh`), with bounded cold startup before action checks. `.tests/apps/test-app-action-dispatch.sh` exercises actual built-in staging and starter emission. Mobile hosts still disable bridge.exec; no new mobile parity is claimed.
+
+### Isolated install recovery and shared-theme staging — 2026-10-10
+- Forge's backend and standalone installer prepare beside the target, retain existing recovery backups and distinguish `commit_failed_restored`, `validation_failed_restored`, `rollback_failed` and `rollback_blocked`. Existing backups and linked targets are refused. The standalone installer no longer hides an uncertain primary failure by installing to another location. Five backend callers explicitly propagate failure even when invoked conditionally.
+- `.tests/apps/test-forge-install-rollback.sh` covers 24 backend/standalone/inert-elevated scenarios; `.tests/apps/test-forge-install-caller-status.sh` exercises five actual caller fragments and standalone fallback refusal. No real sudo, signature/security change, process observation, launch or installed update was executed. Existing signature/policy validators retain their behavior.
+- Actual Forge build payload selection preserves the repaired backend and repeats its fixtures. This is source/staging evidence, not a native build or full installed ownership claim. Backup retention requires explicit maintenance before another replacement; no automatic recovery-data deletion is introduced.
+- Web workspaces may opt in to packaging the real shared theme catalog using `shared_theme_subpath=app/.themes` (or another validated relative app path). All four web workspace copy callers propagate staging failure. Missing/empty catalogs, collisions, linked destinations, traversal and partial-copy errors fail without fabricated assets. `.tests/apps/test-workspace-shared-themes.sh` checks bytes and refusal behavior.
+- Crash/concurrency/actual cross-mounted-filesystem and live ownership remain unvalidated. SwiftPM stale-lock/cache deletion and complete build/install/launch lifecycle review remain ordinary work.
+
+- Shared-theme staging carries the existing repository licensing notice and texts inside `.themes`; the imported project’s root license and README remain untouched. Forge’s established workspace source-entry launch contract is preserved. Staged discovery/rendering evidence does not establish standalone installed WebView launch behavior.
+- Packaged shared-theme bytes and carried notices now participate in macOS workspace install identity; changing either invalidates the marker, and hash failure propagates. The existing 47-case hash regression remains green. This does not change source-entry launch semantics.
+
+### Native monitor acceptance remains incomplete — 2026-10-13
+
+The current source includes `apps/.host/shared/monitor-worker.h`, its macOS/Linux entry hooks and injected-process-API fixtures in `.tests/host/`. Those fixtures do not establish real process ownership, cancellation, termination or reaping. Installed-host and real native monitor acceptance remain open; source publication does not close those gates.
+
+The broader host lifecycle also still needs exact-target launch/stop/readiness acceptance. The macOS self-restart path still waits on a raw PID without a finite deadline. Linux GTK/WebKit prerequisites and the full native release matrix remain unvalidated in this source review. Keep these limits separate from passing shell, JavaScript, source-staging and mocked lifecycle checks.
+
+The proposed Serenity Tor audio and owned media-task capabilities are excluded from this publication. They require separate source review, lifecycle/transport verification and repeated native playback acceptance before integration. No new native release artifact is asserted here.

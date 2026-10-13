@@ -58,15 +58,21 @@ elif [ -d "$template_path/template" ]; then
 fi
 
 step "Creating site '$site_name' from local template '$template_path'..."
-mkdir -p "$SITE_DIR"
 # Copy template content while excluding VCS internals.
+template_archive=$(mktemp "${TMPDIR:-/tmp}/wizardry-local-template.XXXXXX")
+trap 'rm -f "$template_archive"' 0
+trap 'exit 1' HUP INT TERM
 (
   cd "$source_dir"
-  tar -cf - --exclude=.git .
-) | (
-  cd "$SITE_DIR"
-  tar -xf -
+  tar -cf "$template_archive" --exclude=.git .
 )
+mkdir -p "$SITE_DIR"
+(
+  cd "$SITE_DIR"
+  tar -xf "$template_archive"
+)
+rm -f "$template_archive"
+trap - 0 HUP INT TERM
 
 # Normalize old template structure to site/ layout.
 if [ -d "$SITE_DIR/pages" ]; then

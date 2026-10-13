@@ -3,6 +3,7 @@
 set -eu
 
 test_root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
+sh "$test_root/.tests/backend/test-picker-results.sh"
 backend="$test_root/apps/forge/scripts/forge-backend.sh"
 state_home=${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}
 test_scratch_root=${WIZARDRY_APPS_TEST_SCRATCH_ROOT:-"$state_home/wizardry-apps/test-scratch"}

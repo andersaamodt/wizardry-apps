@@ -62,7 +62,8 @@
       }
       setOutput('running: refresh metrics');
       try {
-        var res = await window.wizardry.exec(['sh', '-c', 'printf "sessions: 128\\nerrors: 3\\nqueued: 17"']);
+        var res = await window.wizardry.exec(['__wizardry_host_app_action', 'sample-1']);
+        if (!res || typeof res.exit_code !== 'number' || res.exit_code !== 0) throw new Error((res && res.stderr) || 'Starter action failed or was not acknowledged');
         setOutput([res.stdout || '', res.stderr || ''].filter(Boolean).join('\n'));
       } catch (err) {
         setOutput(String(err && err.message ? err.message : err));

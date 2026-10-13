@@ -54,13 +54,18 @@ if [ ! -d "$root/apps/forge" ] || [ ! -x "$root/apps/forge/scripts/forge-backend
 fi
 
 stop_running_macos_forge() {
+  command -v ps >/dev/null 2>&1 || return 2
   if command -v pkill >/dev/null 2>&1; then
     pkill -f "/App Forge.app/Contents/MacOS/wizardry-host" >/dev/null 2>&1 || true
     pkill -f "/App Forge.app/Contents/MacOS/app-forge" >/dev/null 2>&1 || true
   fi
   if command -v ps >/dev/null 2>&1; then
+    process_snapshot=$(ps -axo pid=,command= 2>/dev/null) || {
+      printf '%s\n' 'launch-forge: process observation unavailable; cleanup is unconfirmed.' >&2
+      return 2
+    }
     forge_pids=$(
-      ps -axo pid=,command= 2>/dev/null \
+      printf '%s\n' "$process_snapshot" \
         | awk '
             index($0, "/App Forge.app/Contents/MacOS/wizardry-host") > 0 ||
             index($0, "/App Forge.app/Contents/MacOS/app-forge") > 0 {
@@ -75,8 +80,12 @@ stop_running_macos_forge() {
       kill $forge_pids >/dev/null 2>&1 || true
       sleep 0.2
     fi
+    process_snapshot=$(ps -axo pid=,command= 2>/dev/null) || {
+      printf '%s\n' 'launch-forge: process observation unavailable; cleanup is unconfirmed.' >&2
+      return 2
+    }
     stubborn_forge_pids=$(
-      ps -axo pid=,command= 2>/dev/null \
+      printf '%s\n' "$process_snapshot" \
         | awk '
             index($0, "/App Forge.app/Contents/MacOS/wizardry-host") > 0 ||
             index($0, "/App Forge.app/Contents/MacOS/app-forge") > 0 {
@@ -158,7 +167,7 @@ mkdir -p "$state_dir"
 
 set +e
 if [ "$(uname -s 2>/dev/null || printf unknown)" = "Darwin" ]; then
-  stop_running_macos_forge
+  stop_running_macos_forge || exit $?
   installed_app=''
   preferred_app=$(preferred_macos_forge_bundle_path)
   for candidate_app in "$preferred_app" "$HOME/Applications/App Forge.app" "/Applications/App Forge.app"; do
@@ -183,7 +192,7 @@ if [ "$(uname -s 2>/dev/null || printf unknown)" = "Darwin" ]; then
   if [ "$status" -eq 0 ]; then
     installed_app=$(printf '%s\n' "$out" | sed -n 's/^installed_app=//p' | head -n 1)
     if [ -n "$installed_app" ] && [ -d "$installed_app" ] && command -v open >/dev/null 2>&1; then
-      stop_running_macos_forge
+      stop_running_macos_forge || exit $?
       open -n "$installed_app" >/dev/null 2>&1
       open_status=$?
       if [ "$open_status" -eq 0 ]; then

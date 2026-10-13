@@ -41,6 +41,23 @@ jobs:
             .tests/apps/test-forge-install-launch.sh \
             .tests/apps/test-forge-regressions.sh \
             .tests/apps/test-forge-run-modes.sh \
+            .tests/apps/test-forge-process-observation.sh \
+            .tests/apps/test-forge-lock-recovery.sh \
+            .tests/apps/test-starter-copy-feedback.sh \
+            .tests/apps/test-retry-utils.sh \
+            .tests/apps/test-web-starter-actions.sh \
+            .tests/apps/test-web-starter-feedback.sh \
+            .tests/apps/test-starter-preference-feedback.sh \
+            .tests/apps/test-desktop-preference-feedback.sh \
+            .tests/apps/test-forge-preference-feedback.sh \
+            .tests/apps/test-forge-copy-failures.sh \
+            .tests/web/test-create-from-local-template-copy.sh \
+            .tests/backend/test-passive-preferences.sh \
+            .tests/test-clipboard-results.sh \
+            .tests/host/test-monitor-worker.sh \
+            .tests/apps/test-forge-install-rollback.sh \
+            .tests/apps/test-forge-install-caller-status.sh \
+            .tests/apps/test-workspace-shared-themes.sh \
             .tests/apps/test-forge-ui-regressions.sh \
             .tests/apps/test-forge-ui-assets.sh \
             .tests/apps/test-wizardry-desktop-ui-contract.sh \

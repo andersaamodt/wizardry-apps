@@ -55,7 +55,8 @@ if [ ! -f "$root/apps/forge/assets/forge-icon.svg" ] && [ ! -f "$root/apps/forge
   exit 1
 fi
 grep -F "App Forge" "$root/apps/forge/index.html" >/dev/null
-grep -F "forge-backend.sh" "$root/apps/forge/index.html" >/dev/null
+grep -F "__wizardry_host_app_action" "$root/apps/forge/index.html" >/dev/null
+[ -f "$root/apps/forge/scripts/app-actions.sh" ]
 grep -F "window.wizardry.exec" "$root/apps/forge/index.html" >/dev/null
 ! grep -F "window.wizardry.rpc('bridge.exec'" "$root/apps/forge/index.html" >/dev/null
 grep -F "window.wizardry.exec" "$root/apps/.host/shared/wizardry-bridge.js" >/dev/null
@@ -142,10 +143,12 @@ for emission_file in \
   "$root/templates/forge/web/reference-app/style.css" \
   "$root/templates/forge/web/reference-app/script.js" \
   "$root/templates/forge/web/reference-app/scripts/__APP_SLUG__-backend.sh" \
+  "$root/templates/forge/web/reference-app/scripts/app-actions.sh" \
   "$root/templates/forge/web/theurgy-reference-app/index.html" \
   "$root/templates/forge/web/theurgy-reference-app/style.css" \
   "$root/templates/forge/web/theurgy-reference-app/script.js" \
   "$root/templates/forge/web/theurgy-reference-app/scripts/__APP_SLUG__-backend.sh" \
+  "$root/templates/forge/web/theurgy-reference-app/scripts/app-actions.sh" \
   "$root/templates/forge/native-desktop/blank/app-blueprint/app.ir.yaml" \
   "$root/templates/forge/native-desktop/reference-app/app-blueprint/app.ir.yaml" \
   "$root/templates/forge/native-desktop/blank/scripts/render-native-desktop.sh" \

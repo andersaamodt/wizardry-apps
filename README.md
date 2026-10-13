@@ -93,3 +93,7 @@ The source tree is organized around apps, starters, hosts, release tools, and th
 This repository keeps one user-facing README: this file. App-specific implementation notes and agent guidance belong in `.github/`, not in nested README files.
 
 For deeper implementation notes, read `.github/AI_DOCS.md` first.
+
+### Packaging shared themes for a web workspace
+
+An app using the shared Wizardry catalog can declare `shared_theme_subpath=app/.themes` in `wizardry.workspace.conf`. Forge copies the current `templates/web/.themes` CSS files into that relative path when packaging the workspace. The app then discovers its packaged catalog. The destination must be absent and stay within the staged workspace; unavailable catalogs, linked paths and conflicting assets fail explicitly. Existing workspaces without the setting keep their current packaging behavior.

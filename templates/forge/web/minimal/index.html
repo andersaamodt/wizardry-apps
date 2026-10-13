@@ -39,6 +39,7 @@
       setOutput('running: ' + argv.join(' '));
       try {
         var res = await window.wizardry.exec(argv);
+        if (!res || typeof res.exit_code !== 'number' || res.exit_code !== 0) throw new Error((res && res.stderr) || 'Starter action failed or was not acknowledged');
         setOutput([res.stdout || '', res.stderr || ''].filter(Boolean).join('\n'));
       } catch (err) {
         setOutput(String(err && err.message ? err.message : err));
@@ -46,11 +47,11 @@
     }
 
     document.getElementById('ping').addEventListener('click', function () {
-      run(['sh', '-c', 'printf ping']);
+      run(['__wizardry_host_app_action', 'sample-1']);
     });
 
     document.getElementById('stamp').addEventListener('click', function () {
-      run(['sh', '-c', 'date +"%Y-%m-%d %H:%M:%S"']);
+      run(['__wizardry_host_app_action', 'timestamp']);
     });
   </script>
 </body>

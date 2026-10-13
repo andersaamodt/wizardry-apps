@@ -117,7 +117,9 @@ assert_matches "$ui" "buildThemeStylesheetHref\\(themeName\\)"
 assert_contains "$ui" "/templates/web/.themes/"
 assert_contains "$ui" "function loadRootHint()"
 assert_contains "$ui" "callBackend('root-hint')"
-assert_contains "$ui" "workspaceMarker = '/wizardry-desktop/app/index.html'"
+assert_contains "$ui" "['__wizardry_host_app_action', action]"
+assert_not_contains "$ui" "detectBackendScriptCandidates"
+assert_not_contains "$ui" "wizardry-desktop-backend.sh"
 assert_not_contains "$ui" 'id="bridge-status"'
 assert_not_contains "$ui" "card('Bridge'"
 assert_contains "$css" "max-height: min(16rem, calc(100vh - var(--wd-host-top-inset) - 1.6rem));"
@@ -136,3 +138,5 @@ assert_contains "$css" 'cursor: col-resize;'
 assert_not_contains "$css" '.wd-rail-divider:hover'
 
 printf '%s\n' "wizardry-desktop ui contract tests passed"
+
+sh "$root/.tests/apps/test-desktop-theme-results.sh"

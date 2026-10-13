@@ -500,7 +500,6 @@
       };
 
       var state = {
-        appDir: inferAppDir(),
         rootHint: '',
         projectsRoot: '',
         desktopAppsInstallDir: '',
@@ -598,11 +597,6 @@
 
       var els = {};
 
-      function inferAppDir() {
-        var p = decodeURIComponent(window.location.pathname || '');
-        return p.replace(/\/index\.html$/, '');
-      }
-
       function loadStorage(key) {
         var pref = persistedPrefNameForStorageKey(key);
         if (!pref) {
@@ -617,30 +611,37 @@
           return;
         }
         state.uiPrefs[pref] = String(value || '');
-        persistStorageKeyToBackend(key, value);
+        return persistStorageKeyToBackend(key, value);
       }
 
       function persistedPrefNameForStorageKey(storageKey) {
         return BACKEND_PREF_BY_STORAGE_KEY[storageKey] || '';
       }
 
-      async function persistStorageKeyToBackend(storageKey, value) {
+      function persistStorageKeyToBackend(storageKey, value) {
         if (!bridgeAvailable()) {
-          return;
+          setFooterStatus('bad', 'Preference not saved: desktop bridge unavailable');
+          return Promise.resolve(false);
         }
         var pref = persistedPrefNameForStorageKey(storageKey);
         if (!pref) {
           return;
         }
         var persistedValue = String(value || '');
-        state.uiPrefPersistChain = state.uiPrefPersistChain.catch(function () {
+        var request = state.uiPrefPersistChain.catch(function () {
           return;
         }).then(function () {
-          return backend('set-ui-pref', [pref, persistedValue], { quiet: true }).catch(function () {
-            return;
+          return backend('set-ui-pref', [pref, persistedValue], { quiet: true }).then(function (reply) {
+            if (!reply || reply.exit_code !== 0) {
+              throw new Error(String(reply && (reply.stderr || reply.stdout) || 'Preference write was not acknowledged'));
+            }
+            return reply;
           });
         });
-        await state.uiPrefPersistChain;
+        state.uiPrefPersistChain = request.catch(function (error) {
+          setFooterStatus('bad', 'Preference not saved: ' + String(error && error.message ? error.message : error));
+        });
+        return request;
       }
 
       function mergePrefsIntoState(prefs) {
@@ -1251,10 +1252,6 @@
         setHiddenWorkspaceList(existing);
       }
 
-      function backendScript() {
-        return state.appDir + '/scripts/forge-backend.sh';
-      }
-
       function now() {
         return new Date().toLocaleTimeString();
       }
@@ -1594,7 +1591,7 @@
       }
 
       function rootArgv(cmd) {
-        return ['sh', backendScript(), cmd, state.rootHint || ''];
+        return ['__wizardry_host_app_action', cmd, state.rootHint || ''];
       }
 
       async function backend(cmd, extraArgs, opts) {
@@ -1607,6 +1604,9 @@
           appendLog('> ' + argv.join(' '));
         }
         var res = await execArgv(argv);
+        if (!res || typeof res.exit_code !== 'number') {
+          throw new Error('backend response unavailable');
+        }
         if (!opts.quiet && res.stdout) {
           appendLog(res.stdout.trim());
         }
@@ -6235,14 +6235,19 @@
 
       function backendWithTimeout(cmd, args, timeoutMs) {
         var limit = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 30000;
-        return Promise.race([
-          backend(cmd, args, { quiet: true }),
-          new Promise(function (_resolve, reject) {
-            setTimeout(function () {
-              reject(new Error('Icon processing timed out. Try a smaller image or use Choose file.'));
-            }, limit);
-          })
-        ]);
+        var operation = backend(cmd, args, { quiet: true });
+        return new Promise(function (resolve, reject) {
+          var timer = setTimeout(function () {
+            reject(new Error('Icon processing timed out. Try a smaller image or use Choose file.'));
+          }, limit);
+          Promise.resolve(operation).then(function (value) {
+            clearTimeout(timer);
+            resolve(value);
+          }, function (error) {
+            clearTimeout(timer);
+            reject(error);
+          });
+        });
       }
 
       async function applySelectedIconPath(filePath) {

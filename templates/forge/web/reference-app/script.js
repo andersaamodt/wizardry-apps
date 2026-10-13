@@ -177,27 +177,6 @@
     return document.getElementById(id);
   }
 
-  function inferBackendCandidates() {
-    var candidates = [];
-    try {
-      var pagePath = decodeURIComponent(String(window.location.pathname || ''));
-      var slugMarker = '/' + APP_SLUG + '/index.html';
-      var slugIndex = pagePath.lastIndexOf(slugMarker);
-      if (slugIndex > 0) {
-        candidates.push(pagePath.slice(0, slugIndex) + '/' + APP_SLUG + '/scripts/' + APP_SLUG + '-backend.sh');
-      }
-      var bundleIndex = pagePath.lastIndexOf('/index.html');
-      if (bundleIndex > 0) {
-        candidates.push(pagePath.slice(0, bundleIndex) + '/scripts/' + APP_SLUG + '-backend.sh');
-      }
-    } catch (_err) {
-      // ignore
-    }
-    return candidates.filter(function (value, index, arr) {
-      return value && arr.indexOf(value) === index;
-    });
-  }
-
   function bridgeAvailable() {
     return !!(window.wizardry && window.wizardry.exec);
   }
@@ -210,31 +189,13 @@
   }
 
   async function backendExec(action, args) {
-    var candidates = inferBackendCandidates();
     var list = Array.isArray(args) ? args.slice(0) : [];
-    var i;
-    for (i = 0; i < candidates.length; i += 1) {
-      try {
-        var res = await bridgeExec(['sh', candidates[i], action].concat(list));
-        if (typeof res.exit_code !== 'undefined' && res.exit_code !== 0) {
-          throw new Error((res.stderr || res.stdout || 'backend error').trim());
-        }
-        return res;
-      } catch (err) {
-        var msg = String(err && err.message ? err.message : err).toLowerCase();
-        if (msg.indexOf('no such file') < 0 && msg.indexOf('cannot open') < 0 && msg.indexOf('not found') < 0) {
-          throw err;
-        }
-      }
+    var result = await bridgeExec(['__wizardry_host_app_action', action].concat(list));
+    if (!result || typeof result.exit_code !== 'number') throw new Error('backend response unavailable');
+    if (result.exit_code !== 0) {
+      throw new Error(String((result.stderr || result.stdout || 'backend error').trim()));
     }
-
-    return bridgeExec([
-      'sh',
-      '-c',
-      'root="${WIZARDRY_APPS_ROOT:-${WIZARDRY_DIR:-}}"; script=""; if [ -n "$root" ] && [ -f "$root/apps/__APP_SLUG__/scripts/__APP_SLUG__-backend.sh" ]; then script="$root/apps/__APP_SLUG__/scripts/__APP_SLUG__-backend.sh"; fi; [ -n "$script" ] || { printf "__APP_SLUG__ backend could not be resolved\\n" >&2; exit 1; }; exec sh "$script" "$@"',
-      APP_SLUG + '-backend',
-      action
-    ].concat(list));
+    return result;
   }
 
   function parseKeyValue(text) {

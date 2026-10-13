@@ -261,8 +261,9 @@ shift || true
 
 case "$action" in
   get-ui-prefs)
-    cfg=$(config_file)
-    if [ -f "$cfg" ]; then
+    cfg="${XDG_CONFIG_HOME:-$HOME/.config}/wizardry-apps/chatroom/config"
+    if [ -e "$cfg" ] || [ -L "$cfg" ]; then
+      [ -f "$cfg" ] || { printf '%s\n' 'chatroom-backend: invalid preference file' >&2; exit 1; }
       while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
           *=*)
@@ -332,8 +333,8 @@ case "$action" in
       url=$default_url
     fi
 
-    if [ -n "$url" ] && probe_url "$url"; then
-      status='running'
+    if [ -n "$url" ]; then
+      if probe_url "$url"; then status='running';else status='unreachable';fi
     fi
 
     printf 'status=%s\n' "$status"

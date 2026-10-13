@@ -30,6 +30,10 @@ jobs:
             .tests/apps/test-forge-install-launch.sh \
             .tests/apps/test-forge-regressions.sh \
             .tests/apps/test-forge-run-modes.sh \
+            .tests/apps/test-forge-process-observation.sh \
+            .tests/apps/test-forge-install-rollback.sh \
+            .tests/apps/test-forge-install-caller-status.sh \
+            .tests/apps/test-workspace-shared-themes.sh \
             .tests/apps/test-forge-ui-regressions.sh \
             .tests/apps/test-forge-ui-assets.sh \
             .tests/apps/test-macos-host-menu-contract.sh \

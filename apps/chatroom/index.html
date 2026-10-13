@@ -453,11 +453,14 @@
     const CHAT_PATH = '/pages/chat.html';
 
     const state = {
-      backendScript: '',
       currentMode: 'client',
       chatUrl: '',
       serverPort: '',
       serverRunning: false,
+      statusKnown: false,
+      statusGeneration: 0,
+      controlBusy: false,
+      preferenceError: '',
       refreshTimer: 0
     };
 
@@ -490,70 +493,14 @@
       return !!(window.wizardry && window.wizardry.exec);
     }
 
-    function detectBackendScriptCandidates() {
-      const out = [];
-      try {
-        const pagePath = decodeURIComponent(String(window.location.pathname || ''));
-        const appMarker = '/chatroom/index.html';
-        const appIdx = pagePath.lastIndexOf(appMarker);
-        if (appIdx >= 0) {
-          out.push(pagePath.slice(0, appIdx) + '/chatroom/scripts/chatroom-backend.sh');
-        }
-        const bundleMarker = '/index.html';
-        const bundleIdx = pagePath.lastIndexOf(bundleMarker);
-        if (bundleIdx >= 0) {
-          out.push(pagePath.slice(0, bundleIdx) + '/scripts/chatroom-backend.sh');
-        }
-        const repoMarker = '/apps/chatroom/';
-        const repoIdx = pagePath.lastIndexOf(repoMarker);
-        if (repoIdx >= 0) {
-          out.push(pagePath.slice(0, repoIdx) + '/apps/chatroom/scripts/chatroom-backend.sh');
-        }
-        out.push('scripts/chatroom-backend.sh');
-        out.push('apps/chatroom/scripts/chatroom-backend.sh');
-      } catch (_err) {
-        // Path detection is best-effort; backend execution will report failure.
-      }
-      return out.filter((value, index, arr) => value && arr.indexOf(value) === index);
-    }
-
-    function isMissingBackendScriptError(error) {
-      const msg = String(error && error.message ? error.message : error).toLowerCase();
-      return msg.indexOf('chatroom-backend.sh') >= 0
-        && (msg.indexOf('no such file') >= 0 || msg.indexOf('cannot open') >= 0 || msg.indexOf('not found') >= 0);
-    }
-
     async function backendExec(action, args = []) {
-      if (!hasBridge()) {
-        return '';
+      if (!hasBridge()) throw new Error('wizardry bridge unavailable');
+      const result = await window.wizardry.exec(['__wizardry_host_app_action', action].concat(args));
+      if (!result || typeof result.exit_code !== 'number') throw new Error('backend response unavailable');
+      if (result.exit_code !== 0) {
+        throw new Error(String((result.stderr || result.stdout || 'backend error').trim()));
       }
-      const candidates = [];
-      if (state.backendScript) {
-        candidates.push(state.backendScript);
-      }
-      detectBackendScriptCandidates().forEach((candidate) => {
-        if (candidates.indexOf(candidate) < 0) {
-          candidates.push(candidate);
-        }
-      });
-
-      let lastError;
-      for (const scriptPath of candidates) {
-        try {
-          const result = await window.wizardry.exec(['sh', scriptPath, action].concat(args));
-          if (typeof result !== 'undefined' && result !== null && typeof result.exit_code !== 'undefined' && Number(result.exit_code) !== 0) {
-            throw new Error(String((result.stderr || result.stdout || 'backend error').trim()));
-          }
-          state.backendScript = scriptPath;
-          return String((result && result.stdout) || '');
-        } catch (error) {
-          lastError = error;
-          if (!isMissingBackendScriptError(error)) {
-            throw error;
-          }
-        }
-      }
-      throw lastError || new Error('chatroom backend unavailable');
+      return String(result.stdout || '');
     }
 
     function parseKeyValue(text) {
@@ -576,73 +523,88 @@
     }
 
     async function loadPrefs() {
-      try {
-        return parseKeyValue(await backendExec('get-ui-prefs'));
-      } catch (_err) {
-        return {};
-      }
+      return parseKeyValue(await backendExec('get-ui-prefs'));
     }
 
     async function setPref(key, value) {
-      await backendExec('set-ui-pref', [key, String(value || '')]);
+      const text = String(value || '');
+      const run = (state.preferenceQueue || Promise.resolve()).catch(() => {}).then(async () => {
+        const receipt = parseKeyValue(await backendExec('set-ui-pref', [key, text]));
+        if (receipt.key !== key || receipt.value !== text) throw new Error('Preference save was not acknowledged.');
+      });
+      state.preferenceQueue = run.catch(() => {});
+      try {
+        await run;
+        state.preferenceError = '';
+        renderMode();
+      } catch (error) {
+        state.preferenceError = String(error && error.message ? error.message : error);
+        renderMode();
+        throw error;
+      }
     }
 
     async function persistChatUrl(url) {
-      state.chatUrl = validChatUrl(url) ? String(url).trim() : '';
-      await setPref(CHAT_URL_KEY, state.chatUrl);
+      const nextUrl = validChatUrl(url) ? String(url).trim() : '';
+      await setPref(CHAT_URL_KEY, nextUrl);
+      state.chatUrl = nextUrl;
     }
 
     async function hydratePrefs() {
-      const prefs = await loadPrefs();
-      const savedMode = String(prefs[MODE_KEY] || 'client').trim();
-      state.currentMode = savedMode === 'host' ? 'host' : 'client';
-      const savedUrl = String(prefs[CHAT_URL_KEY] || '').trim();
-      state.chatUrl = validChatUrl(savedUrl) ? savedUrl : '';
+      try {
+        const prefs = await loadPrefs();
+        const savedMode = String(prefs[MODE_KEY] || 'client').trim();
+        state.currentMode = savedMode === 'host' ? 'host' : 'client';
+        const savedUrl = String(prefs[CHAT_URL_KEY] || '').trim();
+        state.chatUrl = validChatUrl(savedUrl) ? savedUrl : '';
+      } catch (error) {
+        state.preferenceError = String(error && error.message ? error.message : error);
+      }
       renderMode();
     }
 
     async function readEndpoint() {
-      try {
-        const out = parseKeyValue(await backendExec('get-chat-endpoint'));
-        const port = String(out.port || '').trim();
-        const url = String(out.chat_url || '').trim();
-        state.serverPort = /^[0-9]+$/.test(port) ? port : '';
-        return validChatUrl(url) ? url : localChatUrl();
-      } catch (_err) {
-        state.serverPort = '';
-        return '';
-      }
+      const out = parseKeyValue(await backendExec('get-chat-endpoint'));
+      if (!Object.prototype.hasOwnProperty.call(out, 'port') || !Object.prototype.hasOwnProperty.call(out, 'chat_url')) throw new Error('Endpoint response was incomplete.');
+      const port = String(out.port || '').trim();
+      const validPort = /^[0-9]+$/.test(port) ? port : '';
+      const url = String(out.chat_url || '').trim();
+      return { port: validPort, url: validChatUrl(url) ? url : (validPort ? `http://localhost:${validPort}${CHAT_PATH}` : '') };
     }
 
     async function probeChat(url) {
+      return parseKeyValue(await backendExec('check-chat', [url || '']));
+    }
+
+    async function refreshStatus(force = false) {
+      if (state.controlBusy && !force) return;
+      const generation = ++state.statusGeneration;
       try {
-        return parseKeyValue(await backendExec('check-chat', [url || '']));
-      } catch (_err) {
-        return { status: 'stopped', chat_url: '' };
+        const endpoint = await readEndpoint();
+        if (generation !== state.statusGeneration) return;
+        const preferredUrl = state.chatUrl || endpoint.url;
+        const out = preferredUrl ? await probeChat(preferredUrl) : { status: 'stopped', chat_url: '' };
+        if (generation !== state.statusGeneration) return;
+        if (out.status !== 'running' && out.status !== 'stopped') throw new Error('Chat endpoint is unreachable or its status is unavailable.');
+        state.serverPort = endpoint.port;
+        state.serverRunning = out.status === 'running';
+        state.statusKnown = true;
+        const liveUrl = String(out.chat_url || preferredUrl).trim();
+        renderServerStatus();
+        renderChatFrame(state.serverRunning && validChatUrl(liveUrl) ? liveUrl : '');
+      } catch (error) {
+        if (generation !== state.statusGeneration) return;
+        showStatusFailure(error, 'Status unavailable');
       }
     }
 
-    async function refreshStatus() {
-      const endpointUrl = await readEndpoint();
-      const preferredUrl = state.chatUrl || endpointUrl;
-      if (!preferredUrl) {
-        state.serverRunning = false;
-        renderServerStatus();
-        renderChatFrame('');
-        return;
-      }
-
-      if (hasBridge()) {
-        const out = await probeChat(preferredUrl);
-        const status = String(out.status || '').trim();
-        const liveUrl = String(out.chat_url || preferredUrl).trim();
-        state.serverRunning = status === 'running';
-        renderServerStatus();
-        renderChatFrame(state.serverRunning && validChatUrl(liveUrl) ? liveUrl : '');
-        return;
-      }
-
-      renderChatFrame(preferredUrl);
+    function showStatusFailure(error, label) {
+      state.statusKnown = false;
+      const message = `${label}: ${String(error && error.message ? error.message : error)}`;
+      ui.serverStatus.textContent = message;
+      ui.railStatus.textContent = message;
+      setStatusClass(ui.serverStatus, 'bad');
+      renderMode();
     }
 
     function showPane(name) {
@@ -661,10 +623,11 @@
       ui.modeDescription.textContent = state.currentMode === 'host'
         ? 'Host mode: run the demo chatroom server locally.'
         : 'Client mode: connect to an existing chatroom.';
+      if (state.preferenceError) ui.modeDescription.textContent += ` Preference not saved/read: ${state.preferenceError}`;
       ui.modeInputs.forEach((input) => {
         input.checked = input.value === state.currentMode;
       });
-      const hostControlsDisabled = state.currentMode !== 'host';
+      const hostControlsDisabled = state.currentMode !== 'host' || state.controlBusy || !state.statusKnown;
       ui.startServer.disabled = hostControlsDisabled || state.serverRunning;
       ui.stopServer.disabled = hostControlsDisabled || !state.serverRunning;
     }
@@ -711,43 +674,59 @@
     }
 
     async function setMode(mode) {
-      state.currentMode = mode === 'host' ? 'host' : 'client';
-      await setPref(MODE_KEY, state.currentMode);
-      renderMode();
-      await refreshStatus();
+      const nextMode = mode === 'host' ? 'host' : 'client';
+      ++state.statusGeneration;
+      try {
+        await setPref(MODE_KEY, nextMode);
+        state.currentMode = nextMode;
+        renderMode();
+        await refreshStatus();
+        return true;
+      } catch (_error) {
+        renderMode();
+        return false;
+      }
     }
 
     async function startServer() {
-      ui.startServer.disabled = true;
+      if (state.controlBusy) return;
+      state.controlBusy = true;
+      ++state.statusGeneration;
+      renderMode();
       ui.serverStatus.textContent = 'Starting...';
       setStatusClass(ui.serverStatus, '');
       try {
         const out = parseKeyValue(await backendExec('start-server'));
         const url = String(out.chat_url || '').trim();
-        if (validChatUrl(url)) {
-          await persistChatUrl(url);
-        }
-        await refreshStatus();
+        if (out.status !== 'running' || !validChatUrl(url)) throw new Error('Start outcome was not acknowledged.');
+        await persistChatUrl(url);
+        await refreshStatus(true);
       } catch (error) {
-        state.serverRunning = false;
-        ui.serverStatus.textContent = `Start failed: ${String(error && error.message ? error.message : error)}`;
-        setStatusClass(ui.serverStatus, 'bad');
+        showStatusFailure(error, 'Start failed');
+      } finally {
+        state.controlBusy = false;
         renderMode();
       }
     }
 
     async function stopServer() {
-      ui.stopServer.disabled = true;
+      if (state.controlBusy) return;
+      state.controlBusy = true;
+      ++state.statusGeneration;
+      renderMode();
       ui.serverStatus.textContent = 'Stopping...';
       setStatusClass(ui.serverStatus, '');
       try {
-        await backendExec('stop-server');
+        const out = parseKeyValue(await backendExec('stop-server'));
+        if (out.status !== 'stopped') throw new Error('Stop outcome was not acknowledged.');
         state.serverRunning = false;
+        state.statusKnown = true;
         renderServerStatus();
         renderChatFrame('');
       } catch (error) {
-        ui.serverStatus.textContent = `Stop failed: ${String(error && error.message ? error.message : error)}`;
-        setStatusClass(ui.serverStatus, 'bad');
+        showStatusFailure(error, 'Stop failed');
+      } finally {
+        state.controlBusy = false;
         renderMode();
       }
     }

@@ -32,10 +32,10 @@
   <script>
     var out = document.getElementById('out');
     var commands = {
-      status: ['sh', '-c', 'printf "status: ok\\nqueue: idle"'],
-      build: ['sh', '-c', 'printf "build: complete\\nartifact: dist/app"'],
-      publish: ['sh', '-c', 'printf "publish: dry-run\\nchannel: preview"'],
-      logs: ['sh', '-c', 'printf "logs: no entries yet"']
+      status: ['__wizardry_host_app_action', 'sample-1'],
+      build: ['__wizardry_host_app_action', 'sample-2'],
+      publish: ['__wizardry_host_app_action', 'sample-3'],
+      logs: ['__wizardry_host_app_action', 'sample-4']
     };
 
     function setOutput(text) {
@@ -53,6 +53,7 @@
         setOutput('running: ' + argv.join(' '));
         try {
           var res = await window.wizardry.exec(argv);
+        if (!res || typeof res.exit_code !== 'number' || res.exit_code !== 0) throw new Error((res && res.stderr) || 'Starter action failed or was not acknowledged');
           setOutput([res.stdout || '', res.stderr || ''].filter(Boolean).join('\n'));
         } catch (err) {
           setOutput(String(err && err.message ? err.message : err));

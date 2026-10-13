@@ -248,19 +248,22 @@ forge_checkout_key() {
 forge_checkout_state_root() {
   root=${1-}
   [ -n "$root" ] || return 1
-  printf '%s/%s\n' "$(forge_state_root)/forge/checkouts" "$(forge_checkout_key "$root")"
+  checkout_key=$(forge_checkout_key "$root") || return $?
+  printf '%s/%s\n' "$(forge_state_root)/forge/checkouts" "$checkout_key"
 }
 
 forge_checkout_cache_root() {
   root=${1-}
   [ -n "$root" ] || return 1
-  printf '%s/%s\n' "$(forge_cache_root)/forge/checkouts" "$(forge_checkout_key "$root")"
+  checkout_key=$(forge_checkout_key "$root") || return $?
+  printf '%s/%s\n' "$(forge_cache_root)/forge/checkouts" "$checkout_key"
 }
 
 forge_workbench_root() {
   root=${1-}
   [ -n "$root" ] || return 1
-  printf '%s\n' "$(forge_checkout_state_root "$root")/workbench"
+  checkout_state_root=$(forge_checkout_state_root "$root") || return $?
+  printf '%s\n' "$checkout_state_root/workbench"
 }
 
 forge_macos_desktop_operation_lock_dir() {
@@ -366,100 +369,100 @@ path_mtime_epoch() {
   printf '%s\n' "0"
 }
 
+# A digest is usable only after its producer succeeds and its format is valid.
+hash_sha256_output() {
+  (
+    if command -v shasum >/dev/null 2>&1; then
+      hash_output=$(shasum -a 256 "$@") || exit $?
+      hash_value=$(printf '%s\n' "$hash_output" | awk '{ print $1 }') || exit $?
+    elif command -v sha256sum >/dev/null 2>&1; then
+      hash_output=$(sha256sum "$@") || exit $?
+      hash_value=$(printf '%s\n' "$hash_output" | awk '{ print $1 }') || exit $?
+    elif command -v openssl >/dev/null 2>&1; then
+      hash_output=$(openssl dgst -sha256 "$@") || exit $?
+      hash_value=$(printf '%s\n' "$hash_output" | awk '{ print $NF }') || exit $?
+    else
+      printf '%s\n' "forge-backend: sha256 tool not available (requires shasum, sha256sum, or openssl)" >&2
+      exit 1
+    fi
+    case "$hash_value" in
+      ''|*[!0-9a-fA-F]*)
+        printf '%s\n' "forge-backend: invalid sha256 output" >&2
+        exit 1
+        ;;
+    esac
+    [ "${#hash_value}" -eq 64 ] || {
+      printf '%s\n' "forge-backend: invalid sha256 length" >&2
+      exit 1
+    }
+    printf '%s\n' "$hash_value"
+  )
+}
+
 hash_stdin_sha256() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{ print $1 }'
-    return 0
-  fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{ print $1 }'
-    return 0
-  fi
-  if command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 | awk '{ print $NF }'
-    return 0
-  fi
-  printf '%s\n' "forge-backend: sha256 tool not available (requires shasum, sha256sum, or openssl)" >&2
-  exit 1
+  hash_sha256_output
 }
 
 hash_file_sha256() {
-  file=${1-}
-  [ -n "$file" ] || {
+  [ -n "${1-}" ] || {
     printf '%s\n' "forge-backend: hash_file_sha256 requires FILE" >&2
-    exit 2
+    return 2
   }
-  [ -f "$file" ] || {
-    printf '%s\n' "forge-backend: cannot hash missing file: $file" >&2
-    exit 1
+  [ -f "$1" ] || {
+    printf '%s\n' "forge-backend: cannot hash missing file: $1" >&2
+    return 1
   }
-
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$file" | awk '{ print $1 }'
-    return 0
-  fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{ print $1 }'
-    return 0
-  fi
-  if command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 "$file" | awk '{ print $NF }'
-    return 0
-  fi
-  printf '%s\n' "forge-backend: sha256 tool not available (requires shasum, sha256sum, or openssl)" >&2
-  exit 1
+  hash_sha256_output "$1"
 }
 
 hash_path_sha256() {
-  path=${1-}
-  [ -n "$path" ] || {
-    printf '%s\n' "forge-backend: hash_path_sha256 requires PATH" >&2
-    exit 2
-  }
-
-  if [ ! -e "$path" ] && [ ! -L "$path" ]; then
-    printf '%s\n' "missing"
-    return 0
-  fi
-
-  if [ -L "$path" ]; then
-    printf 'L %s\n' "$(readlink "$path")" | hash_stdin_sha256
-    return 0
-  fi
-
-  if [ -f "$path" ]; then
-    printf 'F %s\n' "$(hash_file_sha256 "$path")" | hash_stdin_sha256
-    return 0
-  fi
-
-  if [ -d "$path" ]; then
-    listing=$(mktemp "${TMPDIR:-/tmp}/forge-path-hash.XXXXXX")
-    (
-      cd "$path" || exit 1
-      find . -mindepth 1 -print | LC_ALL=C sort
-    ) > "$listing"
-
-    {
+  (
+    path=${1-}
+    [ -n "$path" ] || {
+      printf '%s\n' "forge-backend: hash_path_sha256 requires PATH" >&2
+      exit 2
+    }
+    if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+      printf '%s\n' "missing"
+      exit 0
+    fi
+    if [ -L "$path" ]; then
+      target=$(readlink "$path") || exit $?
+      printf 'L %s\n' "$target" | hash_stdin_sha256
+      exit $?
+    fi
+    if [ -f "$path" ]; then
+      digest=$(hash_file_sha256 "$path") || exit $?
+      printf 'F %s\n' "$digest" | hash_stdin_sha256
+      exit $?
+    fi
+    if [ -d "$path" ]; then
+      scratch=$(mktemp -d "${TMPDIR:-/tmp}/forge-path-hash.XXXXXX") || exit $?
+      trap 'rm -rf "$scratch"' 0
+      trap 'exit 1' HUP INT TERM
+      # Capture each producer separately; a downstream sort/hash cannot certify it.
+      (cd "$path" && find . -mindepth 1 -print) > "$scratch/unsorted" || exit $?
+      LC_ALL=C sort "$scratch/unsorted" > "$scratch/listing" || exit $?
       while IFS= read -r rel; do
         node=${rel#./}
         abs="$path/$node"
         if [ -L "$abs" ]; then
-          printf 'L %s %s\n' "$node" "$(readlink "$abs")"
+          target=$(readlink "$abs") || exit $?
+          printf 'L %s %s\n' "$node" "$target"
         elif [ -f "$abs" ]; then
-          printf 'F %s %s\n' "$node" "$(hash_file_sha256 "$abs")"
+          digest=$(hash_file_sha256 "$abs") || exit $?
+          printf 'F %s %s\n' "$node" "$digest"
         elif [ -d "$abs" ]; then
           printf 'D %s\n' "$node"
         else
           printf 'X %s\n' "$node"
         fi
-      done < "$listing"
-    } | hash_stdin_sha256
-
-    rm -f "$listing"
-    return 0
-  fi
-
-  printf 'X %s\n' "$path" | hash_stdin_sha256
+      done < "$scratch/listing" > "$scratch/records"
+      hash_stdin_sha256 < "$scratch/records"
+      exit $?
+    fi
+    printf 'X %s\n' "$path" | hash_stdin_sha256
+  )
 }
 
 desktop_build_input_hash() {
@@ -489,19 +492,27 @@ desktop_build_input_hash() {
       ;;
   esac
 
+  fingerprint_manifest=$(hash_path_sha256 "$root/runtime/config/apps.manifest.json") || return $?
+  fingerprint_host=$(hash_path_sha256 "$host_src") || return $?
+  fingerprint_app=$(hash_path_sha256 "$app_dir") || return $?
+  fingerprint_app_icon_override=$(hash_path_sha256 "$(app_icon_override_path "$slug")") || return $?
+  fingerprint_shared=$(hash_path_sha256 "$root/apps/.host/shared") || return $?
+  fingerprint_core_include=$(hash_path_sha256 "$root/runtime/core/include") || return $?
+  fingerprint_core_src=$(hash_path_sha256 "$root/runtime/core/src") || return $?
+  fingerprint_backend=$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh") || return $?
   {
     printf 'v=3\n'
     printf 'slug=%s\n' "$slug"
     printf 'target=%s\n' "$target"
     printf 'bundle_id=%s\n' "$bundle_id"
-    printf 'manifest=%s\n' "$(hash_path_sha256 "$root/runtime/config/apps.manifest.json")"
-    printf 'host=%s\n' "$(hash_path_sha256 "$host_src")"
-    printf 'app=%s\n' "$(hash_path_sha256 "$app_dir")"
-    printf 'app_icon_override=%s\n' "$(hash_path_sha256 "$(app_icon_override_path "$slug")")"
-    printf 'shared=%s\n' "$(hash_path_sha256 "$root/apps/.host/shared")"
-    printf 'core_include=%s\n' "$(hash_path_sha256 "$root/runtime/core/include")"
-    printf 'core_src=%s\n' "$(hash_path_sha256 "$root/runtime/core/src")"
-    printf 'backend=%s\n' "$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh")"
+    printf 'manifest=%s\n' "$fingerprint_manifest"
+    printf 'host=%s\n' "$fingerprint_host"
+    printf 'app=%s\n' "$fingerprint_app"
+    printf 'app_icon_override=%s\n' "$fingerprint_app_icon_override"
+    printf 'shared=%s\n' "$fingerprint_shared"
+    printf 'core_include=%s\n' "$fingerprint_core_include"
+    printf 'core_src=%s\n' "$fingerprint_core_src"
+    printf 'backend=%s\n' "$fingerprint_backend"
   } | hash_stdin_sha256
 }
 
@@ -1540,20 +1551,22 @@ bundle_id_from_manifest() {
 
 ensure_macos_host() {
   root=$1
-  require_tool clang
+  require_tool clang || return $?
 
   workbench_root=$(forge_workbench_root "$root")
   host_bin="$workbench_root/bin/wizardry-host-macos"
   host_src="$root/apps/.host/macos/main.m"
   host_flags_file="$workbench_root/bin/wizardry-host-macos.flags"
-  host_build_signature="macos-host-v2-universal-frameworks=Cocoa,WebKit,Carbon"
+  host_source_signature=$(hash_path_sha256 "$root/apps/.host/macos") || return $?
+  host_shared_signature=$(hash_path_sha256 "$root/apps/.host/shared") || return $?
+  host_build_signature="macos-host-v3-universal-frameworks=Cocoa,WebKit,Carbon:$host_source_signature:$host_shared_signature"
   module_cache="$workbench_root/clang-module-cache"
 
   mkdir -p "$(dirname "$host_bin")"
   needs_rebuild=0
   cached_host_build_signature=''
   [ ! -f "$host_flags_file" ] || cached_host_build_signature=$(head -n 1 "$host_flags_file" 2>/dev/null | tr -d '\r')
-  if [ ! -x "$host_bin" ] || [ "$host_src" -nt "$host_bin" ] || [ "$cached_host_build_signature" != "$host_build_signature" ]; then
+  if [ ! -x "$host_bin" ] || [ "$host_src" -nt "$host_bin" ] || [ "$root/apps/.host/shared/app-action.h" -nt "$host_bin" ] || [ "$root/apps/.host/shared/monitor-worker.h" -nt "$host_bin" ] || [ "$cached_host_build_signature" != "$host_build_signature" ]; then
     needs_rebuild=1
   elif command -v lipo >/dev/null 2>&1; then
     archs=$(lipo -archs "$host_bin" 2>/dev/null || true)
@@ -1569,7 +1582,7 @@ ensure_macos_host() {
     rm -rf "$module_cache"
     mkdir -p "$module_cache"
     CLANG_MODULE_CACHE_PATH="$module_cache" \
-      clang -O2 -fobjc-arc -fmodules -arch arm64 -arch x86_64 "$host_src" -o "$host_bin" -framework Cocoa -framework WebKit -framework Carbon
+      clang -O2 -fobjc-arc -fmodules -arch arm64 -arch x86_64 "$host_src" -o "$host_bin" -framework Cocoa -framework WebKit -framework Carbon || return $?
     printf '%s\n' "$host_build_signature" > "$host_flags_file"
     if command -v lipo >/dev/null 2>&1; then
       archs=$(lipo -archs "$host_bin" 2>/dev/null || true)
@@ -1644,13 +1657,43 @@ clear_stale_swiftpm_lock() {
   scratch_dir=${1-}
   [ -n "$scratch_dir" ] || return 0
   lock_path="$scratch_dir/.lock"
-  [ -f "$lock_path" ] || return 0
-
-  lock_pid=$(tr -cd '0-9' < "$lock_path" 2>/dev/null || true)
-  if [ -n "$lock_pid" ] && ps -p "$lock_pid" >/dev/null 2>&1; then
-    return 0
+  if [ -L "$lock_path" ]; then
+    printf '%s\n' 'forge-backend: linked SwiftPM lock preserved; ownership unavailable' >&2
+    return 2
   fi
-
+  [ -e "$lock_path" ] || return 0
+  if [ ! -f "$lock_path" ] || ! lock_pid=$(cat "$lock_path" 2>/dev/null); then
+    printf '%s\n' 'forge-backend: unreadable SwiftPM lock preserved' >&2
+    return 2
+  fi
+  case "$lock_pid" in
+    ''|*[!0-9]*|0*|1)
+      printf '%s\n' 'forge-backend: invalid SwiftPM lock preserved' >&2
+      return 2 ;;
+  esac
+  # A failed ps -p query cannot distinguish absence from observation denial.
+  # Derive absence only from a successful, nonempty, well-formed snapshot.
+  if ! lock_snapshot=$(ps -axo pid= 2>/dev/null); then
+    printf '%s\n' 'forge-backend: process observation unavailable; SwiftPM lock preserved' >&2
+    return 2
+  fi
+  if printf '%s\n' "$lock_snapshot" | awk -v wanted="$lock_pid" '
+    NF { if (NF != 1 || $1 !~ /^[0-9]+$/) bad=1; else {seen=1; if ($1+0 == wanted+0) found=1} }
+    END { if (bad || !seen) exit 2; if (found) exit 0; exit 1 }
+  '; then
+    printf '%s\n' 'forge-backend: SwiftPM lock owner is active; build cache preserved' >&2
+    return 1
+  else
+    lock_status=$?
+    [ "$lock_status" -eq 1 ] || {
+      printf '%s\n' 'forge-backend: process snapshot invalid; SwiftPM lock preserved' >&2
+      return 2
+    }
+  fi
+  if [ -L "$lock_path" ] || ! lock_pid_now=$(cat "$lock_path" 2>/dev/null) || [ "$lock_pid_now" != "$lock_pid" ]; then
+    printf '%s\n' 'forge-backend: SwiftPM lock changed during observation; preserved' >&2
+    return 2
+  fi
   rm -f "$lock_path"
 }
 
@@ -1697,7 +1740,7 @@ run_swift_build_with_retry() {
       return 1
     fi
     sleep $((attempt * 5))
-    clear_stale_swiftpm_lock "$scratch_dir"
+    clear_stale_swiftpm_lock "$scratch_dir" || return $?
     attempt=$((attempt + 1))
   done
   return 1
@@ -1717,15 +1760,18 @@ launch_macos_bundle_async() {
 
 ensure_linux_host() {
   root=$1
-  require_tool cc
-  require_tool pkg-config
+  require_tool cc || return $?
+  require_tool pkg-config || return $?
 
   workbench_root=$(forge_workbench_root "$root")
   host_bin="$workbench_root/bin/wizardry-host-linux"
   host_src="$root/apps/.host/linux/main.c"
 
   mkdir -p "$(dirname "$host_bin")"
-  cc -O2 "$host_src" -o "$host_bin" $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1)
+  host_compile_flags=$(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) || return $?
+  # pkg-config returns a compiler flag list; retain intentional word splitting.
+  # shellcheck disable=SC2086
+  cc -O2 "$host_src" -o "$host_bin" $host_compile_flags || return $?
   printf '%s\n' "$host_bin"
 }
 
@@ -2490,10 +2536,15 @@ copy_tree_for_bundle() {
   src=${1-}
   dest=${2-}
   [ -d "$src" ] || return 1
-  mkdir -p "$dest"
   (
-    cd "$src" || exit 1
-    tar \
+    bundle_archive=$(mktemp "${TMPDIR:-/tmp}/wizardry-app-bundle.XXXXXX") || exit 1
+    trap 'rm -f "$bundle_archive"' 0
+    trap 'exit 1' HUP INT TERM
+    # POSIX pipelines report the final command only. Finish the producer before
+    # extraction so a failed archive cannot be accepted as a successful copy.
+    (
+      cd "$src" || exit 1
+      tar \
       --exclude '.git' \
       --exclude '*/.git' \
       --exclude '.assay-runs' \
@@ -2505,12 +2556,67 @@ copy_tree_for_bundle() {
       --exclude '*/target' \
       --exclude 'node_modules' \
       --exclude '*/node_modules' \
-      -cf - .
-  ) | (
+      -cf "$bundle_archive" .
+    ) || exit 1
+    mkdir -p "$dest" || exit 1
     cd "$dest" || exit 1
-    tar -xf -
+    tar -xf "$bundle_archive" || exit 1
   )
 }
+
+# Hash the actual packaged catalog, including its notices, for install identity.
+workspace_shared_theme_fingerprint() (
+  theme_hash_conf=$1;theme_hash_workspace=$2
+  theme_hash_relative=$(workspace_field "$theme_hash_conf" shared_theme_subpath "") || return 1
+  if [ -z "$theme_hash_relative" ];then printf 'none\n';return 0;fi
+  [ -d "$theme_hash_workspace/$theme_hash_relative" ] || return 1
+  hash_path_sha256 "$theme_hash_workspace/$theme_hash_relative"
+)
+
+# Opt-in workspace contract: package the shared catalog at a declared app path.
+stage_workspace_shared_themes() (
+  theme_stage_root=$1;theme_stage_conf=$2;theme_stage_workspace=$3
+  theme_stage_relative=$(workspace_field "$theme_stage_conf" shared_theme_subpath "") || return 1
+  [ -n "$theme_stage_relative" ] || return 0
+  case "$theme_stage_relative" in
+    /*|*[!a-zA-Z0-9._/-]*|*/../*|../*|*/..|..|*/./*|./*|*/.|.|*//*)
+      printf '%s\n' 'forge-backend: invalid shared_theme_subpath' >&2;return 1 ;;
+  esac
+  theme_stage_source="$theme_stage_root/templates/web/.themes"
+  [ -d "$theme_stage_source" ] || { printf '%s\n' 'forge-backend: shared theme catalog unavailable' >&2;return 1; }
+  theme_stage_target="$theme_stage_workspace"
+  theme_stage_rest=$theme_stage_relative
+  while [ -n "$theme_stage_rest" ];do
+    theme_stage_part=${theme_stage_rest%%/*}
+    theme_stage_target="$theme_stage_target/$theme_stage_part"
+    [ ! -L "$theme_stage_target" ] || { printf '%s\n' 'forge-backend: linked theme destination refused' >&2;return 1; }
+    case "$theme_stage_rest" in */*) theme_stage_rest=${theme_stage_rest#*/} ;; *) theme_stage_rest='' ;; esac
+  done
+  [ ! -e "$theme_stage_target" ] || { printf '%s\n' 'forge-backend: theme destination already exists; preserved' >&2;return 1; }
+  theme_stage_tmp=$(mktemp -d "$theme_stage_workspace/.shared-themes.XXXXXX") || return 1
+  trap 'rm -rf "$theme_stage_tmp"' 0
+  trap 'exit 1' HUP INT TERM
+  mkdir "$theme_stage_tmp/catalog" || return 1
+  theme_stage_count=0
+  for theme_stage_file in "$theme_stage_source/"*.css;do
+    [ -f "$theme_stage_file" ] || continue
+    [ ! -L "$theme_stage_file" ] || { printf '%s\n' 'forge-backend: linked shared theme refused' >&2;return 1; }
+    theme_stage_name=${theme_stage_file##*/}
+    case "${theme_stage_name%.css}" in ''|*[!a-z0-9_-]*) continue ;; esac
+    cp -p "$theme_stage_file" "$theme_stage_tmp/catalog/$theme_stage_name" || return 1
+    theme_stage_count=$((theme_stage_count+1))
+  done
+  [ "$theme_stage_count" -gt 0 ] || { printf '%s\n' 'forge-backend: shared theme catalog is empty' >&2;return 1; }
+  # Carry the repository's existing notices with these shared assets without
+  # assigning a new license or rewriting the imported project's legal files.
+  cp -p "$theme_stage_root/LICENSE" "$theme_stage_tmp/catalog/LICENSE" || return 1
+  mkdir "$theme_stage_tmp/catalog/licenses" || return 1
+  for theme_stage_notice in OWL-3.1.txt AGPL-3.0-or-later.txt WIZARDRY_ADDENDUM.md;do
+    cp -p "$theme_stage_root/licenses/$theme_stage_notice" "$theme_stage_tmp/catalog/licenses/$theme_stage_notice" || return 1
+  done
+  mkdir -p "$(dirname "$theme_stage_target")" || return 1
+  mv "$theme_stage_tmp/catalog" "$theme_stage_target" || return 1
+)
 
 validate_macos_app_bundle_name() {
   bundle_name=${1-}
@@ -2550,12 +2656,13 @@ copy_macos_bundle_contents() {
     export COPYFILE_DISABLE=1
     if [ -d "$macos_copy_dest_bundle" ]; then
       (
-        cd "$macos_copy_src_bundle" || exit 1
-        tar -cf - .
-      ) | (
+        macos_copy_archive=$(mktemp "${TMPDIR:-/tmp}/wizardry-macos-copy.XXXXXX") || exit 1
+        trap 'rm -f "$macos_copy_archive"' 0
+        trap 'exit 1' HUP INT TERM
+        (cd "$macos_copy_src_bundle" && tar -cf "$macos_copy_archive" .) || exit 1
         mkdir -p "$macos_copy_dest_bundle" || exit 1
         cd "$macos_copy_dest_bundle" || exit 1
-        tar -xf -
+        tar -xf "$macos_copy_archive" || exit 1
       ) || return 1
     else
       cp -R "$macos_copy_src_bundle" "$macos_copy_dest_bundle" || return 1
@@ -2619,67 +2726,83 @@ macos_bundle_same_install_identity() {
   ensure_macos_bundle_signature "$macos_same_dest_bundle" >/dev/null 2>&1
 }
 
+# Prepare beside the destination. Error diagnostics preserve recovery location.
+forge_replace_bundle() (
+  forge_tx_source=$1;forge_tx_target=$2;forge_tx_privileged=${3:-0}
+  forge_tx_backup="$forge_tx_target.previous"
+  forge_tx_stage='';forge_tx_reason=prepare_failed;forge_tx_release_lock=0
+  forge_tx_fs() {
+    if [ "$forge_tx_privileged" = 1 ];then sudo "$@";else "$@";fi
+  }
+  forge_tx_fail() {
+    case "$forge_tx_reason" in rollback_failed|rollback_blocked) ;; *) forge_tx_release_lock=1 ;; esac
+    printf 'forge-install: reason=%s backup_path=%s\n' "$forge_tx_reason" "$forge_tx_backup" >&2
+    return 1
+  }
+  forge_tx_restore() {
+    if [ "$forge_tx_had_target" = 0 ];then forge_tx_reason=commit_failed_no_previous;return 1;fi
+    if forge_tx_fs test -e "$forge_tx_target" || forge_tx_fs test -L "$forge_tx_target";then
+      forge_tx_reason=rollback_blocked
+    elif forge_tx_fs mv "$forge_tx_backup" "$forge_tx_target";then
+      forge_tx_reason="${forge_tx_failure}_restored"
+    else
+      forge_tx_reason=rollback_failed
+    fi
+    return 1
+  }
+  forge_tx_parent=$(dirname "$forge_tx_target")
+  forge_tx_fs mkdir -p "$forge_tx_parent" || { forge_tx_fail;return 1; }
+  forge_tx_lock="$forge_tx_parent/.$(basename "$forge_tx_target").forge-lock"
+  if ! forge_tx_fs mkdir "$forge_tx_lock" 2>/dev/null;then forge_tx_reason=install_locked;forge_tx_fail;return 1;fi
+  # Abrupt exits retain the lock. Only an observed normal result releases it.
+  trap '[ -z "$forge_tx_stage" ] || forge_tx_fs rm -rf "$forge_tx_stage"; if [ "$forge_tx_release_lock" = 1 ];then forge_tx_fs rmdir "$forge_tx_lock";fi' 0
+  if forge_tx_fs test -L "$forge_tx_target";then forge_tx_reason=linked_install_unsupported;forge_tx_fail;return 1;fi
+  if forge_tx_fs test -e "$forge_tx_backup" || forge_tx_fs test -L "$forge_tx_backup";then forge_tx_reason=backup_exists;forge_tx_fail;return 1;fi
+  forge_tx_stage=$(forge_tx_fs mktemp -d "$forge_tx_parent/.forge-install.XXXXXX") || { forge_tx_fail;return 1; }
+  trap 'exit 1' HUP INT TERM
+  forge_tx_payload="$forge_tx_stage/payload.app"
+  if [ "$forge_tx_privileged" = 1 ];then
+    if command -v ditto >/dev/null 2>&1;then
+      forge_tx_fs ditto --norsrc --noextattr --noqtn --noacl "$forge_tx_source" "$forge_tx_payload" || { forge_tx_fail;return 1; }
+    else
+      forge_tx_fs env COPYFILE_DISABLE=1 cp -R "$forge_tx_source" "$forge_tx_payload" || { forge_tx_fail;return 1; }
+    fi
+  else
+    copy_macos_bundle_contents "$forge_tx_source" "$forge_tx_payload" || { forge_tx_fail;return 1; }
+  fi
+  if ! ensure_macos_bundle_signature "$forge_tx_payload" || ! macos_bundle_launch_policy_usable "$forge_tx_payload";then
+    forge_tx_reason=validation_failed_before_commit;forge_tx_fail;return 1
+  fi
+  forge_tx_had_target=0
+  if forge_tx_fs test -e "$forge_tx_target";then
+    forge_tx_had_target=1
+    forge_tx_fs mv "$forge_tx_target" "$forge_tx_backup" || { forge_tx_reason=backup_failed;forge_tx_fail;return 1; }
+  fi
+  forge_tx_failure=commit_failed
+  if ! forge_tx_fs mv "$forge_tx_payload" "$forge_tx_target";then
+    forge_tx_restore || :;forge_tx_fail;return 1
+  fi
+  if ! ensure_macos_bundle_signature "$forge_tx_target" || ! macos_bundle_launch_policy_usable "$forge_tx_target";then
+    forge_tx_failure=validation_failed
+    if forge_tx_fs mv "$forge_tx_target" "$forge_tx_stage/rejected.app";then forge_tx_restore || :;else forge_tx_reason=rollback_failed;fi
+    forge_tx_fail;return 1
+  fi
+  # A previous installed artifact is retained, including its original metadata.
+  if ! forge_tx_fs rmdir "$forge_tx_lock";then forge_tx_reason=lock_cleanup_failed;forge_tx_fail;forge_tx_release_lock=0;return 1;fi
+  return 0
+)
+
 install_macos_bundle() {
   macos_install_src_bundle=${1-}
   macos_install_dest_bundle=${2-}
   [ -d "$macos_install_src_bundle" ] || return 1
   [ -n "$macos_install_dest_bundle" ] || return 1
-
-  macos_install_bundle_name=$(basename "$macos_install_dest_bundle")
-  validate_macos_app_bundle_name "$macos_install_bundle_name"
-  macos_install_parent_dir=$(dirname "$macos_install_dest_bundle")
-  mkdir -p "$macos_install_parent_dir" || return 1
-
+  validate_macos_app_bundle_name "$(basename "$macos_install_dest_bundle")" || return 1
   if macos_bundle_same_install_identity "$macos_install_src_bundle" "$macos_install_dest_bundle"; then
     scrub_macos_bundle_launch_metadata "$macos_install_dest_bundle" >/dev/null 2>&1 || true
     return 0
   fi
-
-  macos_install_stage_root="$macos_install_parent_dir/.${macos_install_bundle_name}.install-staging"
-  rm -rf "$macos_install_stage_root" || return 1
-  mkdir -p "$macos_install_stage_root" || return 1
-  macos_install_stage_bundle="$macos_install_stage_root/$macos_install_bundle_name"
-  if ! copy_macos_bundle_contents "$macos_install_src_bundle" "$macos_install_stage_bundle"; then
-    rm -rf "$macos_install_stage_root"
-    return 1
-  fi
-  if ! ensure_macos_bundle_signature "$macos_install_stage_bundle"; then
-    rm -rf "$macos_install_stage_root"
-    return 1
-  fi
-  if ! macos_bundle_launch_policy_usable "$macos_install_stage_bundle"; then
-    rm -rf "$macos_install_stage_root"
-    return 1
-  fi
-
-  macos_install_backup_bundle="$macos_install_dest_bundle.previous"
-  rm -rf "$macos_install_backup_bundle" >/dev/null 2>&1 || true
-  if [ -e "$macos_install_dest_bundle" ]; then
-    mv "$macos_install_dest_bundle" "$macos_install_backup_bundle" || {
-      rm -rf "$macos_install_stage_root"
-      return 1
-    }
-  fi
-  mv "$macos_install_stage_bundle" "$macos_install_dest_bundle" || {
-    [ ! -e "$macos_install_backup_bundle" ] || mv "$macos_install_backup_bundle" "$macos_install_dest_bundle" >/dev/null 2>&1 || true
-    rm -rf "$macos_install_stage_root"
-    return 1
-  }
-  if ! ensure_macos_bundle_signature "$macos_install_dest_bundle"; then
-    rm -rf "$macos_install_dest_bundle" >/dev/null 2>&1 || true
-    [ ! -e "$macos_install_backup_bundle" ] || mv "$macos_install_backup_bundle" "$macos_install_dest_bundle" >/dev/null 2>&1 || true
-    rm -rf "$macos_install_stage_root"
-    return 1
-  fi
-  if ! macos_bundle_launch_policy_usable "$macos_install_dest_bundle"; then
-    rm -rf "$macos_install_dest_bundle" >/dev/null 2>&1 || true
-    [ ! -e "$macos_install_backup_bundle" ] || mv "$macos_install_backup_bundle" "$macos_install_dest_bundle" >/dev/null 2>&1 || true
-    rm -rf "$macos_install_stage_root"
-    return 1
-  fi
-  rm -rf "$macos_install_backup_bundle" >/dev/null 2>&1 || true
-  rm -rf "$macos_install_stage_root"
-  return 0
+  forge_replace_bundle "$macos_install_src_bundle" "$macos_install_dest_bundle"
 }
 
 current_macos_backend_bundle() {
@@ -2783,7 +2906,7 @@ stage_macos_bundle_replacement() {
 }
 
 copy_macos_bundle() {
-  install_macos_bundle "${1-}" "${2-}"
+  install_macos_bundle "${1-}" "${2-}" || return 1
 }
 
 macos_bundle_identifier() {
@@ -2891,12 +3014,16 @@ stop_host_instances_for_app() {
   bundle_path=${3-}
 
   [ -n "$app_dir$bundle_path" ] || return 0
-  command -v ps >/dev/null 2>&1 || return 0
+  command -v ps >/dev/null 2>&1 || return 2
 
   # Prevent stale hidden windows/processes from making desktop runs appear as no-op.
   # Match by app_dir path + wizardry host command so we also catch launcher/bundle variants.
+  process_snapshot=$(ps -axo pid=,command= 2>/dev/null) || {
+    printf '%s\n' 'forge: process observation unavailable; cleanup is unconfirmed.' >&2
+    return 2
+  }
   pids=$(
-    ps -axo pid=,command= 2>/dev/null \
+    printf '%s\n' "$process_snapshot" \
       | awk -v app="$app_dir" -v bundle="$bundle_path" '
           {
             matched = 0
@@ -2913,8 +3040,12 @@ stop_host_instances_for_app() {
   # shellcheck disable=SC2086
   kill $pids >/dev/null 2>&1 || true
   sleep 0.2
+  process_snapshot=$(ps -axo pid=,command= 2>/dev/null) || {
+    printf '%s\n' 'forge: process observation unavailable; cleanup is unconfirmed.' >&2
+    return 2
+  }
   still=$(
-    ps -axo pid=,command= 2>/dev/null \
+    printf '%s\n' "$process_snapshot" \
       | awk -v app="$app_dir" -v bundle="$bundle_path" '
           {
             matched = 0
@@ -2936,8 +3067,9 @@ workspace_host_running_for_app_dir() {
   app_dir=${1-}
   bundle_path=${2-}
   [ -n "$app_dir$bundle_path" ] || return 1
-  command -v ps >/dev/null 2>&1 || return 1
-  ps -axo command= 2>/dev/null \
+  command -v ps >/dev/null 2>&1 || return 2
+  process_snapshot=$(ps -axo command= 2>/dev/null) || return 2
+  printf '%s\n' "$process_snapshot" \
     | awk -v app="$app_dir" -v bundle="$bundle_path" '
         {
           matched = 0
@@ -2967,6 +3099,8 @@ wait_for_workspace_host_start() {
         return 0
       fi
     else
+      observation_status=$?
+      [ "$observation_status" -ne 2 ] || return 2
       stable=0
     fi
     i=$((i + 1))
@@ -2985,7 +3119,7 @@ launch_desktop_host_linux() {
   [ -n "$app_dir" ] || return 1
   [ -n "$log_path" ] || return 1
 
-  stop_host_instances_for_app "" "$app_dir"
+  stop_host_instances_for_app "" "$app_dir" || return $?
 
   if command -v nohup >/dev/null 2>&1; then
     nohup "$app_run" >"$log_path" 2>&1 &
@@ -2997,11 +3131,13 @@ launch_desktop_host_linux() {
   if wait_for_workspace_host_start "$app_dir" 50; then
     printf '%s\n' "$pid"
     return 0
+  else
+    start_status=$?
   fi
 
-  stop_host_instances_for_app "" "$app_dir"
+  stop_host_instances_for_app "" "$app_dir" || return $?
   wait "$pid" >/dev/null 2>&1 || true
-  return 1
+  return "$start_status"
 }
 
 launch_workspace_bundle_macos() {
@@ -3011,7 +3147,7 @@ launch_workspace_bundle_macos() {
   [ -d "$bundle" ] || return 1
   [ -n "$app_dir" ] || return 1
 
-  stop_host_instances_for_app "" "$app_dir" "$bundle"
+  stop_host_instances_for_app "" "$app_dir" "$bundle" || return $?
 
   if command -v open >/dev/null 2>&1; then
     if open "$bundle" >/dev/null 2>&1; then
@@ -3020,13 +3156,14 @@ launch_workspace_bundle_macos() {
       # on slower startups.
       if wait_for_workspace_host_start "$app_dir" 100 "$bundle"; then
         return 0
+      else
+        return $?
       fi
-      return 1
     fi
   fi
 
   [ -x "$launcher_exec" ] || return 1
-  stop_host_instances_for_app "" "$app_dir" "$bundle"
+  stop_host_instances_for_app "" "$app_dir" "$bundle" || return $?
   if command -v nohup >/dev/null 2>&1; then
     nohup "$launcher_exec" >/dev/null 2>&1 &
   else
@@ -3069,12 +3206,17 @@ stop_desktop_instances_for_slug() {
     fi
   fi
 
+  command -v ps >/dev/null 2>&1 || return 2
   if command -v ps >/dev/null 2>&1; then
     i=0
     still_running=1
     while [ "$i" -lt 20 ]; do
+      process_snapshot=$(ps -axo pid=,command= 2>/dev/null) || {
+        printf '%s\n' 'forge: process observation unavailable; cleanup is unconfirmed.' >&2
+        return 2
+      }
       still_running=$(
-        ps -axo pid=,command= 2>/dev/null \
+        printf '%s\n' "$process_snapshot" \
           | awk -v slug="$slug" -v dist_root="$dist_root" -v app_name="$app_name" -v self_pid="$$" '
               {
                 pid = $1
@@ -3095,8 +3237,12 @@ stop_desktop_instances_for_slug() {
     done
 
     if [ "$still_running" = "1" ]; then
+      process_snapshot=$(ps -axo pid=,command= 2>/dev/null) || {
+        printf '%s\n' 'forge: process observation unavailable; cleanup is unconfirmed.' >&2
+        return 2
+      }
       stubborn_pids=$(
-        ps -axo pid=,command= 2>/dev/null \
+        printf '%s\n' "$process_snapshot" \
           | awk -v slug="$slug" -v dist_root="$dist_root" -v app_name="$app_name" -v self_pid="$$" '
               {
                 pid = $1
@@ -4090,12 +4236,14 @@ workspace_git_state_key() {
 
 workspace_git_state_file() {
   workspace_path=${1-}
-  printf '%s/%s.conf\n' "$(forge_workspace_git_state_dir)/cache" "$(workspace_git_state_key "$workspace_path")"
+  workspace_key=$(workspace_git_state_key "$workspace_path") || return $?
+  printf '%s/%s.conf\n' "$(forge_workspace_git_state_dir)/cache" "$workspace_key"
 }
 
 workspace_git_release_dir() {
   workspace_path=${1-}
-  dir="$(forge_workspace_git_state_dir)/releases/$(workspace_git_state_key "$workspace_path")"
+  workspace_key=$(workspace_git_state_key "$workspace_path") || return $?
+  dir="$(forge_workspace_git_state_dir)/releases/$workspace_key"
   mkdir -p "$dir"
   printf '%s\n' "$dir"
 }
@@ -5743,7 +5891,7 @@ cmd_workspace_git_install_release() {
       validate_release_app_bundle_name "$app_bundle_name"
       install_app_name=${app_bundle_name%.app}
       install_path=$(preferred_macos_app_install_path "$install_app_name")
-      install_macos_bundle "$app_bundle" "$install_path"
+      install_macos_bundle "$app_bundle" "$install_path" || return 1
       printf 'root_hint=%s\n' "$root"
       printf 'workspace=%s\n' "$workspace_abs"
       printf 'profile=%s\n' "$conf"
@@ -5798,8 +5946,8 @@ pick_directory_under_workspace() {
   os_name=$(os_id)
 
   if [ "$os_name" = "darwin" ] && [ -x "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" ]; then
-    "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" choose-folder "$workspace_abs" "$prompt" 2>/dev/null || true
-    return 0
+    "${THEURGY_HOME:-$HOME/theurgy}/spells/macos-ui" choose-folder "$workspace_abs" "$prompt"
+    return "$?"
   fi
 
   if [ "$os_name" = "linux" ]; then
@@ -6743,14 +6891,14 @@ cmd_build_desktop() {
 
   case "$os" in
     darwin)
-      host_bin=$(ensure_macos_host "$root")
+      host_bin=$(ensure_macos_host "$root") || return $?
       app_name=$(app_name_from_manifest "$root" "$slug")
       bundle_id=$(bundle_id_from_manifest "$root" macos "$slug")
       dist_dir="$(forge_workbench_root "$root")/dist/macos"
       bundle="$dist_dir/$app_name.app"
       zip_path="$dist_dir/$app_name.zip"
       hash_path="$bundle/Contents/Resources/wizardry-build-input.sha256"
-      expected_hash=$(desktop_build_input_hash "$root" "$slug" "$app_dir" darwin)
+      expected_hash=$(desktop_build_input_hash "$root" "$slug" "$app_dir" darwin) || return $?
       cache_hit=false
 
       if [ -d "$bundle" ] &&
@@ -6794,7 +6942,7 @@ cmd_build_desktop() {
         icon_key=''
         icon_hash=''
         if [ -n "$icon_source" ]; then
-          icon_hash=$(hash_path_sha256 "$icon_source")
+          icon_hash=$(hash_path_sha256 "$icon_source") || return $?
         fi
         if [ "$icon_source_format" = 'png' ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
           iconset="$dist_dir/.iconset-staging.iconset"
@@ -6870,12 +7018,12 @@ PLIST
       ;;
 
     linux)
-      host_bin=$(ensure_linux_host "$root")
+      host_bin=$(ensure_linux_host "$root") || return $?
       dist_dir="$(forge_workbench_root "$root")/dist/linux"
       appdir="$dist_dir/AppDir-$slug"
       artifact=''
       hash_path="$appdir/usr/share/wizardry-build-input.sha256"
-      expected_hash=$(desktop_build_input_hash "$root" "$slug" "$app_dir" linux)
+      expected_hash=$(desktop_build_input_hash "$root" "$slug" "$app_dir" linux) || return $?
       cache_hit=false
 
       if [ -d "$appdir" ] &&
@@ -7254,18 +7402,21 @@ build_godot_workspace_macos_launcher() {
   icon_hash=''
   if [ -n "$icon_source" ]; then
     icon_source_format=$(icon_source_format_for_path "$icon_source")
-    icon_hash=$(hash_path_sha256 "$icon_source")
+    icon_hash=$(hash_path_sha256 "$icon_source") || return $?
   fi
 
+  fingerprint_backend=$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh") || return $?
+  fingerprint_godot_app=$(hash_path_sha256 "$godot_app") || return $?
+  fingerprint_project=$(hash_path_sha256 "$project_path") || return $?
   expected_hash=$({
-    printf 'backend=%s\n' "$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh")"
-    printf 'godot_app=%s\n' "$(hash_path_sha256 "$godot_app")"
-    printf 'project=%s\n' "$(hash_path_sha256 "$project_path")"
+    printf 'backend=%s\n' "$fingerprint_backend"
+    printf 'godot_app=%s\n' "$fingerprint_godot_app"
+    printf 'project=%s\n' "$fingerprint_project"
     printf 'project_path=%s\n' "$project_path"
     printf 'workspace_title=%s\n' "$workspace_title"
     printf 'workspace_slug=%s\n' "$workspace_slug"
     printf 'icon=%s\n' "${icon_hash:-missing}"
-  } | hash_stdin_sha256)
+  } | hash_stdin_sha256) || return $?
 
   cache_hit=false
   if [ -d "$final_bundle" ] &&
@@ -7402,7 +7553,7 @@ build_native_workspace_host() {
         exit 1
       }
 
-      clear_stale_swiftpm_lock "$build_dir"
+      clear_stale_swiftpm_lock "$build_dir" || exit $?
       clear_stale_swiftpm_module_cache "$build_dir"
       : >"$build_log"
       if ! (
@@ -7425,17 +7576,20 @@ build_native_workspace_host() {
       icon_hash=''
       if [ -n "$icon_source" ]; then
         icon_source_format=$(icon_source_format_for_path "$icon_source")
-        icon_hash=$(hash_path_sha256 "$icon_source")
+        icon_hash=$(hash_path_sha256 "$icon_source") || return $?
       fi
+      fingerprint_backend=$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh") || return $?
+      fingerprint_package=$(hash_path_sha256 "$package_dir") || return $?
+      fingerprint_workspace_conf=$(hash_path_sha256 "$workspace_conf") || return $?
       expected_hash=$({
-        printf 'backend=%s\n' "$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh")"
-        printf 'package=%s\n' "$(hash_path_sha256 "$package_dir")"
-        printf 'workspace_conf=%s\n' "$(hash_path_sha256 "$workspace_conf")"
+        printf 'backend=%s\n' "$fingerprint_backend"
+        printf 'package=%s\n' "$fingerprint_package"
+        printf 'workspace_conf=%s\n' "$fingerprint_workspace_conf"
         printf 'app_id=%s\n' "$app_id"
         printf 'app_name=%s\n' "$app_name"
         printf 'workspace_slug=%s\n' "$workspace_slug"
         printf 'icon=%s\n' "${icon_hash:-missing}"
-      } | hash_stdin_sha256)
+      } | hash_stdin_sha256) || return $?
 
       mkdir -p "$bundle_root"
       staged_root="$bundle_root/.staging"
@@ -7610,12 +7764,12 @@ build_workspace_desktop_host() {
 
   workspace_title=$(workspace_display_title "$workspace_path" "$workspace_conf")
   workspace_slug=$(resolve_workspace_slug "$workspace_conf" "$workspace_path")
-  workspace_hash=$(hash_path_sha256 "$workspace_path")
+  workspace_hash=$(hash_path_sha256 "$workspace_path") || return $?
 
   os=$(os_id)
   case "$os" in
     darwin)
-      host_bin=$(ensure_macos_host "$root")
+      host_bin=$(ensure_macos_host "$root") || return $?
       bundle_root="$(forge_workbench_root "$root")/dist/macos-workspaces/$workspace_slug"
       final_bundle="$bundle_root/$workspace_title.app"
       mkdir -p "$bundle_root"
@@ -7626,6 +7780,7 @@ build_workspace_desktop_host() {
       mkdir -p "$staged_bundle/Contents/MacOS" "$staged_bundle/Contents/Resources/$workspace_slug" "$staged_bundle/Contents/Resources/.host"
 
       copy_tree_for_bundle "$workspace_path" "$staged_bundle/Contents/Resources/$workspace_slug/"
+      stage_workspace_shared_themes "$root" "$workspace_conf" "$staged_bundle/Contents/Resources/$workspace_slug" || return 1
       rm -rf "$staged_bundle/Contents/Resources/$workspace_slug/themes"
       mkdir -p "$staged_bundle/Contents/Resources/$workspace_slug/.host"
       cp -R "$root/apps/.host/shared" "$staged_bundle/Contents/Resources/$workspace_slug/.host/"
@@ -7650,7 +7805,7 @@ build_workspace_desktop_host() {
       icon_key=''
       icon_hash=''
       if [ -n "$icon_source" ]; then
-        icon_hash=$(hash_path_sha256 "$icon_source")
+        icon_hash=$(hash_path_sha256 "$icon_source") || return $?
       fi
       if [ "$icon_source_format" = 'png' ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
         iconset="$bundle_root/.iconset-staging.iconset"
@@ -7680,15 +7835,20 @@ build_workspace_desktop_host() {
       fi
 
       bundle_id="com.wizardry.workspace.$workspace_slug"
+      fingerprint_backend=$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh") || return $?
+      fingerprint_host=$(hash_path_sha256 "$host_bin") || return $?
+      fingerprint_app_dir=$(hash_path_sha256 "$app_dir") || return $?
+      fingerprint_packaged_themes=$(workspace_shared_theme_fingerprint "$workspace_conf" "$staged_bundle/Contents/Resources/$workspace_slug") || return $?
       expected_hash=$({
-        printf 'backend=%s\n' "$(hash_path_sha256 "$SCRIPT_DIR/forge-backend.sh")"
-        printf 'host=%s\n' "$(hash_path_sha256 "$host_bin")"
+        printf 'backend=%s\n' "$fingerprint_backend"
+        printf 'host=%s\n' "$fingerprint_host"
         printf 'workspace=%s\n' "$workspace_hash"
-        printf 'app_dir=%s\n' "$(hash_path_sha256 "$app_dir")"
+        printf 'app_dir=%s\n' "$fingerprint_app_dir"
+        printf 'packaged_themes=%s\n' "$fingerprint_packaged_themes"
         printf 'workspace_title=%s\n' "$workspace_title"
         printf 'workspace_slug=%s\n' "$workspace_slug"
         printf 'icon=%s\n' "${icon_hash:-missing}"
-      } | hash_stdin_sha256)
+      } | hash_stdin_sha256) || return $?
       printf '%s\n' "$expected_hash" > "$staged_bundle/Contents/Resources/wizardry-build-input.sha256"
       bundle_version=$(printf '%s' "$expected_hash" | cksum | awk '{ print $1 }')
       [ -n "$bundle_version" ] || bundle_version=1
@@ -7726,13 +7886,14 @@ PLIST
       printf 'entry=%s\n' "$bundle_app_dir"
       ;;
     linux)
-      host_bin=$(ensure_linux_host "$root")
+      host_bin=$(ensure_linux_host "$root") || return $?
       bundle_root="$(forge_workbench_root "$root")/dist/linux-workspaces/$workspace_slug"
       appdir="$bundle_root/AppDir"
       rm -rf "$appdir"
       mkdir -p "$appdir/usr/bin" "$appdir/usr/share/$workspace_slug" "$appdir/usr/share/.host" "$appdir/usr/share/wizardry-apps/core"
 
       copy_tree_for_bundle "$workspace_path" "$appdir/usr/share/$workspace_slug/"
+      stage_workspace_shared_themes "$root" "$workspace_conf" "$appdir/usr/share/$workspace_slug" || return 1
       linux_ws_icon_source=''
       if [ -f "$workspace_path/assets/icons/linux/256x256/forge-icon.png" ]; then
         linux_ws_icon_source="$workspace_path/assets/icons/linux/256x256/forge-icon.png"
@@ -7859,7 +8020,7 @@ cmd_install_workspace_unlocked() {
         exit 1
       }
       install_path=$(preferred_macos_app_install_path "$workspace_title")
-      install_macos_bundle "$artifact" "$install_path"
+      install_macos_bundle "$artifact" "$install_path" || return 1
       printf 'status=ok\n'
       printf 'target=macos\n'
       printf 'install_mode=desktop-applications\n'
@@ -7885,7 +8046,7 @@ cmd_install_workspace_unlocked() {
             exit 1
           }
           install_path=$(preferred_macos_app_install_path "$app_name")
-          install_macos_bundle "$artifact" "$install_path"
+          install_macos_bundle "$artifact" "$install_path" || return 1
           printf 'status=ok\n'
           printf 'target=macos\n'
           printf 'install_mode=desktop-applications\n'
@@ -7961,7 +8122,7 @@ DESKTOP
             exit 1
           }
           install_path=$(preferred_macos_app_install_path "$workspace_title")
-          install_macos_bundle "$artifact" "$install_path"
+          install_macos_bundle "$artifact" "$install_path" || return 1
           printf 'status=ok\n'
           printf 'target=macos\n'
           printf 'install_mode=desktop-applications\n'
@@ -8065,7 +8226,7 @@ cmd_install_desktop() {
       bundle_name=$(basename "$artifact")
       install_app_name=${bundle_name%.app}
       install_path=$(preferred_macos_app_install_path "$install_app_name")
-      install_macos_bundle "$artifact" "$install_path"
+      install_macos_bundle "$artifact" "$install_path" || return 1
 
       printf 'status=ok\n'
       printf 'target=macos\n'
@@ -8175,7 +8336,7 @@ cmd_run_desktop_unlocked() {
           self_relaunch=1
         fi
         if [ "$self_relaunch" -eq 0 ]; then
-          stop_desktop_instances_for_slug "$root" "$slug" "$app_name" "$os"
+          stop_desktop_instances_for_slug "$root" "$slug" "$app_name" "$os" || return $?
         fi
         [ -n "$installed_path" ] || installed_path="$bundle_artifact"
         [ -d "$installed_path" ] || {
@@ -8212,7 +8373,7 @@ cmd_run_desktop_unlocked() {
         exit 0
         ;;
       linux)
-        stop_desktop_instances_for_slug "$root" "$slug" "" "$os"
+        stop_desktop_instances_for_slug "$root" "$slug" "" "$os" || return $?
         launch_exec=''
         if [ -n "$launcher_path" ] && [ -x "$launcher_path" ]; then
           launch_exec="$launcher_path"
@@ -8265,7 +8426,7 @@ cmd_run_desktop_unlocked() {
         self_relaunch=1
       fi
       if [ "$self_relaunch" -eq 0 ]; then
-        stop_desktop_instances_for_slug "$root" "$slug" "$app_name" "$os"
+        stop_desktop_instances_for_slug "$root" "$slug" "$app_name" "$os" || return $?
       fi
       [ -d "$bundle_artifact" ] || {
         printf '%s\n' "forge-backend: built bundle artifact missing: $bundle_artifact" >&2
@@ -8327,7 +8488,7 @@ cmd_run_desktop_unlocked() {
       exit 0
       ;;
     linux)
-      stop_desktop_instances_for_slug "$root" "$slug" "" "$os"
+      stop_desktop_instances_for_slug "$root" "$slug" "" "$os" || return $?
       [ -n "$appdir" ] || {
         printf '%s\n' "forge-backend: build-desktop did not return AppDir for Linux run" >&2
         exit 1
@@ -8568,7 +8729,7 @@ cmd_run_workspace_unlocked() {
               printf '%s\n' "forge-backend: installed native macOS bundle missing: $installed_path" >&2
               exit 1
             }
-            stop_desktop_instances_for_slug "$root" "$workspace_slug" "$app_name" "$os"
+            stop_desktop_instances_for_slug "$root" "$workspace_slug" "$app_name" "$os" || return $?
             launch_macos_bundle_async "$installed_path" || {
               printf '%s\n' "forge-backend: failed to queue launch for native macOS bundle: $installed_path" >&2
               exit 1
@@ -8620,7 +8781,7 @@ cmd_run_workspace_unlocked() {
         esac
       fi
 
-      stop_desktop_instances_for_slug "$root" "$workspace_slug" "$app_name" "$os"
+      stop_desktop_instances_for_slug "$root" "$workspace_slug" "$app_name" "$os" || return $?
       run_workspace_rebuild "$root" "$workspace_path" "$workspace_conf" "$host_target" >/dev/null
       build_out=$(build_native_workspace_host "$root" "$workspace_path" "$workspace_conf")
       artifact=$(printf '%s\n' "$build_out" | kv_read artifact)
@@ -8631,7 +8792,7 @@ cmd_run_workspace_unlocked() {
             printf '%s\n' "forge-backend: built native macOS bundle missing: $artifact" >&2
             exit 1
           }
-          stop_desktop_instances_for_slug "$root" "$workspace_slug" "$app_name" "$os"
+          stop_desktop_instances_for_slug "$root" "$workspace_slug" "$app_name" "$os" || return $?
           launch_macos_bundle_async "$artifact" || {
             printf '%s\n' "forge-backend: failed to queue launch for native macOS bundle: $artifact" >&2
             exit 1
@@ -8690,7 +8851,7 @@ cmd_run_workspace_unlocked() {
         launcher_path=$(printf '%s\n' "$install_out" | kv_read launcher)
         workspace_title=$(printf '%s\n' "$install_out" | kv_read app_name)
         [ -n "$workspace_title" ] || workspace_title=$(workspace_display_title "$workspace_path" "$workspace_conf")
-        stop_desktop_instances_for_slug "$root" "$workspace_slug" "$workspace_title" "$os"
+        stop_desktop_instances_for_slug "$root" "$workspace_slug" "$workspace_title" "$os" || return $?
         case "$os" in
           darwin)
             [ -n "$installed_path" ] || installed_path="$built_artifact"
@@ -8803,10 +8964,10 @@ cmd_run_workspace_unlocked() {
   host_bin=''
   case "$os" in
     darwin)
-      host_bin=$(ensure_macos_host "$root")
+      host_bin=$(ensure_macos_host "$root") || return $?
       ;;
     linux)
-      host_bin=$(ensure_linux_host "$root")
+      host_bin=$(ensure_linux_host "$root") || return $?
       ;;
     *)
       printf '%s\n' "forge-backend: unsupported desktop OS: $os" >&2
@@ -8833,6 +8994,7 @@ cmd_run_workspace_unlocked() {
     mkdir -p "$staged_bundle/Contents/MacOS" "$staged_bundle/Contents/Resources/$workspace_slug" "$staged_bundle/Contents/Resources/.host"
 
     copy_tree_for_bundle "$workspace_path" "$staged_bundle/Contents/Resources/$workspace_slug/"
+    stage_workspace_shared_themes "$root" "$workspace_conf" "$staged_bundle/Contents/Resources/$workspace_slug" || return 1
     rm -rf "$staged_bundle/Contents/Resources/$workspace_slug/themes"
     mkdir -p "$staged_bundle/Contents/Resources/$workspace_slug/.host"
     cp -R "$root/apps/.host/shared" "$staged_bundle/Contents/Resources/$workspace_slug/.host/"
@@ -8857,7 +9019,7 @@ cmd_run_workspace_unlocked() {
     icon_key=''
     icon_hash=''
     if [ -n "$icon_source" ]; then
-      icon_hash=$(hash_path_sha256 "$icon_source")
+      icon_hash=$(hash_path_sha256 "$icon_source") || return $?
     fi
     if [ "$icon_source_format" = 'png' ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
       iconset="$bundle_root/.iconset-staging.iconset"
@@ -8887,6 +9049,10 @@ cmd_run_workspace_unlocked() {
     fi
 
     bundle_id="com.wizardry.workspace.$workspace_slug"
+    fingerprint_packaged_themes=$(workspace_shared_theme_fingerprint "$workspace_conf" "$staged_bundle/Contents/Resources/$workspace_slug") || return $?
+    if [ "$fingerprint_packaged_themes" != none ];then
+      printf '%s\n' "$fingerprint_packaged_themes" > "$staged_bundle/Contents/Resources/wizardry-build-input.sha256" || return 1
+    fi
     bundle_version=$(printf '%s' "${icon_hash:-$workspace_slug}" | cksum | awk '{ print $1 }')
     [ -n "$bundle_version" ] || bundle_version=1
     desktop_window_keys=''
@@ -8923,7 +9089,7 @@ PLIST
       exit 1
     }
 
-    stop_desktop_instances_for_slug "$root" "$workspace_slug" "$workspace_title" "$os"
+    stop_desktop_instances_for_slug "$root" "$workspace_slug" "$workspace_title" "$os" || return $?
     mkdir -p "$bundle_root"
     rm -rf "$final_bundle"
     mv "$staged_bundle" "$final_bundle"
@@ -8955,6 +9121,7 @@ PLIST
     mkdir -p "$appdir/usr/bin" "$appdir/usr/share/$bundle_slug" "$appdir/usr/share/.host" "$appdir/usr/share/wizardry-apps/core"
 
     copy_tree_for_bundle "$workspace_path" "$appdir/usr/share/$bundle_slug/"
+    stage_workspace_shared_themes "$root" "$workspace_conf" "$appdir/usr/share/$bundle_slug" || return 1
     linux_ws_icon_source=''
     if [ -f "$workspace_path/assets/icons/linux/256x256/forge-icon.png" ]; then
       linux_ws_icon_source="$workspace_path/assets/icons/linux/256x256/forge-icon.png"

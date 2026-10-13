@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const source=fs.readFileSync(process.argv[2]||new URL('../../tools/retry-utils.js',import.meta.url),'utf8');
+const waits=[],logs=[];const cx=vm.createContext({setTimeout(fn,delay){waits.push(delay);fn();},console:{error(...x){logs.push(x);}}});
+vm.runInContext(source,cx);
+let calls=0,fallbacks=0;
+const run=cx.retryWithFallback(3,25,()=>{fallbacks++;return 'fallback';});
+assert.equal(await run((a,b)=>{calls++;return a+b;},2,3),5);assert.equal(calls,1);assert.equal(waits.length,0);console.log('PASS immediate success and arguments');
+calls=0;assert.equal(await run(()=>{calls++;if(calls<3)throw Error('temporary');return 'ready';}),'ready');assert.equal(calls,3);assert.deepEqual(waits,[25,25]);assert.equal(fallbacks,0);console.log('PASS retries and delay');
+waits.length=0;calls=0;assert.equal(await run(async()=>{calls++;throw Error('failed');}),'fallback');assert.equal(calls,3);assert.equal(fallbacks,1);assert.deepEqual(waits,[25,25]);assert.equal(logs.length,1);console.log('PASS exhausted retries invoke fallback once');
+const fail=cx.retryWithFallback(1,25,()=>{throw Error('fallback failed');});await assert.rejects(fail(()=>{throw Error('operation');}),/fallback failed/);console.log('PASS fallback error propagates');

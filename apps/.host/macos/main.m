@@ -1,3 +1,5 @@
+#include "../shared/app-action.h"
+#include "../shared/monitor-worker.h"
 // Wizardry Desktop Host - macOS native WebView wrapper
 // Minimal Objective-C implementation using Cocoa + WebKit
 // Build: clang -O2 -fobjc-arc -fmodules main.m -o wizardry-host -framework Cocoa -framework WebKit -framework Carbon
@@ -960,6 +962,7 @@ windowFeatures:(WKWindowFeatures *)windowFeatures {
 - (NSDictionary<NSString *, NSString *> *)resolvedCommandEnvironment {
     NSMutableDictionary<NSString *, NSString *> *environment = [NSMutableDictionary dictionaryWithDictionary:[[NSProcessInfo processInfo] environment]];
     environment[@"PATH"] = [self normalizedCommandPath];
+    environment[@"WIZARDRY_MONITOR_RUNNER"] = [[NSBundle mainBundle] executablePath];
     return environment;
 }
 
@@ -4221,6 +4224,31 @@ windowFeatures:(WKWindowFeatures *)windowFeatures {
         NSString *program = commandCopy[0];
         NSArray *args = (commandCopy.count > 1) ? [commandCopy subarrayWithRange:NSMakeRange(1, commandCopy.count - 1)] : @[];
 
+        if ([program isEqualToString:@"__wizardry_host_app_action"]) {
+            for (id argument in args) {
+                if (![argument isKindOfClass:[NSString class]]) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self sendResultToWebView:sourceWebViewCopy messageId:messageIdCopy stdout:@"" stderr:@"app action arguments must be strings" exitCode:64 error:nil];
+                    });
+                    return;
+                }
+            }
+            char handler[PATH_MAX];
+            const char *handlerError = NULL;
+            int handlerStatus = wizardry_app_action_handler(self.appPath.fileSystemRepresentation, handler, &handlerError);
+            if (handlerStatus != 0) {
+                NSString *detail = [NSString stringWithUTF8String:handlerError];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self sendResultToWebView:sourceWebViewCopy messageId:messageIdCopy stdout:@"" stderr:detail exitCode:handlerStatus error:nil];
+                });
+                return;
+            }
+            program = @"/bin/sh";
+            NSMutableArray *actionArgs = [NSMutableArray arrayWithObject:[NSString stringWithUTF8String:handler]];
+            [actionArgs addObjectsFromArray:args];
+            args = actionArgs;
+        }
+
         if ([program isEqualToString:@"__wizardry_host_open_window"]) {
             NSString *urlString = @"";
             NSString *windowTitle = self.window ? self.window.title : @"Wizardry";
@@ -4980,6 +5008,7 @@ windowFeatures:(WKWindowFeatures *)windowFeatures {
 @end
 
 int main(int argc, const char *argv[]) {
+    if (wizardry_monitor_worker_mode(argc, argv)) return wizardry_monitor_worker(argv[2], argv[3]);
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
         AppDelegate *delegate = [[AppDelegate alloc] init];

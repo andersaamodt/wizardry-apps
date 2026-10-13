@@ -61,7 +61,8 @@
       }
       setOutput('running: sample data');
       try {
-        var res = await window.wizardry.exec(['sh', '-c', 'printf "nodes: 7\\nedges: 12\\nstatus: ready"']);
+        var res = await window.wizardry.exec(['__wizardry_host_app_action', 'sample-1']);
+        if (!res || typeof res.exit_code !== 'number' || res.exit_code !== 0) throw new Error((res && res.stderr) || 'Starter action failed or was not acknowledged');
         setOutput([res.stdout || '', res.stderr || ''].filter(Boolean).join('\n'));
       } catch (err) {
         setOutput(String(err && err.message ? err.message : err));

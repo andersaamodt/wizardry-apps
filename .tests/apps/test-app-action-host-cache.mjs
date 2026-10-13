@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawnSync} from 'node:child_process';
+const backend=fs.readFileSync(process.env.FORGE_CACHE_TEST_SOURCE || new URL('../../apps/forge/scripts/forge-backend.sh',import.meta.url),'utf8');
+const start=backend.indexOf('ensure_macos_host() {');
+const end=backend.indexOf('\nmacos_bundle_signature_is_usable()',start);
+assert.ok(start>=0 && end>start);
+const helpers=['hash_sha256_output','hash_stdin_sha256','hash_file_sha256','hash_path_sha256'].map(name=>{const start=backend.indexOf('\n'+name+'() {');assert(start>=0);return backend.slice(start,backend.indexOf('\n}\n',start)+3);}).join('\n');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'host-cache-action-'));
+try {
+  for(const relative of ['bin','app/apps/.host/macos','app/apps/.host/shared','work'])fs.mkdirSync(path.join(dir,relative),{recursive:true});
+  const file=(name,text)=>{fs.writeFileSync(path.join(dir,name),text);fs.chmodSync(path.join(dir,name),0o755);};
+  file('app/apps/.host/macos/main.m','fixture');file('app/apps/.host/shared/app-action.h','fixture');file('app/apps/.host/shared/monitor-worker.h','fixture');
+  file('bin/clang',`#!/bin/sh\nprintf build\\n >> "$AUDIT_BUILD_LOG"\nwhile [ "$#" -gt 0 ]; do\n if [ "$1" = -o ]; then shift; printf '#!/bin/sh\\nexit 0\\n' > "$1"; chmod +x "$1"; break; fi\n shift\ndone\n`);
+  file('bin/lipo',"#!/bin/sh\nprintf 'arm64 x86_64\\n'\n");
+  file('run.sh',`#!/bin/sh\nset -eu\nrequire_tool() { command -v "$1" >/dev/null; }\nforge_workbench_root() { printf '%s\\n' "$AUDIT_WORK"; }\n${helpers}\n${backend.slice(start,end)}\nensure_macos_host "$AUDIT_ROOT"\n`);
+  const env={...process.env,PATH:path.join(dir,'bin')+':/usr/bin:/bin',AUDIT_BUILD_LOG:path.join(dir,'builds'),AUDIT_WORK:path.join(dir,'work'),AUDIT_ROOT:path.join(dir,'app')};
+  const run=()=>{const result=spawnSync('/bin/sh',[path.join(dir,'run.sh')],{env,encoding:'utf8',timeout:5000});assert.equal(result.status,0,result.stderr);};
+  run();const first=fs.readFileSync(path.join(dir,'builds'),'utf8');run();assert.equal(fs.readFileSync(path.join(dir,'builds'),'utf8'),first,'unchanged host must reuse cache');
+  const future=new Date(Date.now()+5000);fs.utimesSync(path.join(dir,'app/apps/.host/shared/app-action.h'),future,future);run();
+  assert.equal(fs.readFileSync(path.join(dir,'builds'),'utf8'),first+first,'changed shared action resolver must rebuild host');
+  const past=new Date(Date.now()-5000);fs.utimesSync(path.join(dir,'app/apps/.host/shared/app-action.h'),past,past);
+  fs.utimesSync(path.join(dir,'app/apps/.host/shared/monitor-worker.h'),future,future);run();
+  assert.equal(fs.readFileSync(path.join(dir,'builds'),'utf8'),first+first+first,'changed monitor worker must rebuild host');
+  fs.utimesSync(path.join(dir,'app/apps/.host/shared/monitor-worker.h'),past,past);
+  fs.writeFileSync(path.join(dir,'app/apps/.host/shared/app-action.h'),'changed content with restored timestamp');
+  fs.utimesSync(path.join(dir,'app/apps/.host/shared/app-action.h'),past,past);run();
+  assert.equal(fs.readFileSync(path.join(dir,'builds'),'utf8'),first.repeat(4),'older timestamp must not hide changed source bytes');
+  console.log('PASS real host-cache function: initial build, reuse, both shared headers and backdated byte changes');
+} finally {fs.rmSync(dir,{recursive:true,force:true});}

@@ -59,6 +59,7 @@
       setOutput('running: ' + argv.join(' '));
       try {
         var res = await window.wizardry.exec(argv);
+        if (!res || typeof res.exit_code !== 'number' || res.exit_code !== 0) throw new Error((res && res.stderr) || 'Starter action failed or was not acknowledged');
         setOutput([res.stdout || '', res.stderr || ''].filter(Boolean).join('\n'));
       } catch (err) {
         setOutput(String(err && err.message ? err.message : err));
@@ -66,11 +67,11 @@
     }
 
     document.getElementById('simulate').addEventListener('click', function () {
-      run(['sh', '-c', 'printf "simulation: ok\\nselection: Transform"']);
+      run(['__wizardry_host_app_action', 'sample-1']);
     });
 
     document.getElementById('export').addEventListener('click', function () {
-      run(['sh', '-c', 'printf "export: preview-package.zip"']);
+      run(['__wizardry_host_app_action', 'sample-2']);
     });
   </script>
 </body>

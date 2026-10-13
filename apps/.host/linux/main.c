@@ -1,3 +1,5 @@
+#include "../shared/app-action.h"
+#include "../shared/monitor-worker.h"
 // Wizardry Desktop Host - Linux native WebView wrapper
 // Minimal C implementation using GTK3 + WebKit2GTK
 // Build: gcc -O2 main.c -o wizardry-host `pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1`
@@ -442,6 +444,37 @@ static void execute_command(const char **argv,
     g_free(spawn_argv);
 }
 
+/* App actions run off the UI thread so a second request can cancel an owned
+ * monitor job. The completion callback and WebView access stay on the main loop. */
+typedef struct {
+    WebKitWebView *view;
+    char *message_id;
+    char **argv;
+    int argc;
+    char *output;
+    char *errors;
+    int code;
+} AppActionJob;
+
+static gboolean complete_app_action(gpointer value) {
+    AppActionJob *job = value;
+    send_result_to_web_view(job->view, job->message_id, job->output, job->errors, job->code, NULL);
+    g_object_unref(job->view);
+    g_free(job->message_id);
+    g_strfreev(job->argv);
+    g_free(job->output);
+    g_free(job->errors);
+    g_free(job);
+    return G_SOURCE_REMOVE;
+}
+
+static gpointer run_app_action(gpointer value) {
+    AppActionJob *job = value;
+    execute_command((const char **)job->argv, job->argc, &job->output, &job->errors, &job->code);
+    g_idle_add(complete_app_action, job);
+    return NULL;
+}
+
 static void free_argv(char **argv, int argc) {
     if (!argv) {
         return;
@@ -628,7 +661,25 @@ static void message_received_cb(WebKitUserContentManager *manager,
     }
     argv[cmd_len] = NULL;
 
-    if (strcmp(argv[0], "__wizardry_host_open_window") == 0) {
+    if (strcmp(argv[0], "__wizardry_host_app_action") == 0) {
+        char handler[PATH_MAX];
+        const char *handler_error = NULL;
+        int code = wizardry_app_action_handler(context->state->app_path, handler, &handler_error);
+        if (code != 0) {
+            send_result_to_web_view(context->web_view, msg_id, "", handler_error, code, NULL);
+        } else {
+            AppActionJob *job = g_new0(AppActionJob, 1);
+            job->view = g_object_ref(context->web_view);
+            job->message_id = g_strdup(msg_id);
+            job->argc = cmd_len + 1;
+            job->argv = g_new0(char *, (gsize)job->argc + 1);
+            job->argv[0] = g_strdup("/bin/sh");
+            job->argv[1] = g_strdup(handler);
+            for (int i = 1; i < cmd_len; i++) job->argv[i + 1] = g_strdup(argv[i]);
+            GThread *thread = g_thread_new("app-action", run_app_action, job);
+            g_thread_unref(thread);
+        }
+    } else if (strcmp(argv[0], "__wizardry_host_open_window") == 0) {
         handle_open_window_command(context, msg_id, argv, cmd_len);
     } else if (strcmp(argv[0], "__wizardry_host_set_background_mode") == 0) {
         gboolean enabled = FALSE;
@@ -790,6 +841,9 @@ static WindowContext *create_window_context(AppState *state,
 }
 
 int main(int argc, char *argv[]) {
+    if (wizardry_monitor_worker_mode(argc, (const char *const *)argv)) return wizardry_monitor_worker(argv[2], argv[3]);
+    gchar *monitor_runner = g_file_read_link("/proc/self/exe", NULL);
+    if (monitor_runner) { g_setenv("WIZARDRY_MONITOR_RUNNER", monitor_runner, TRUE); g_free(monitor_runner); }
     if (argc < 2) {
         fprintf(stderr, "Usage: %s <app-directory>\n", argv[0]);
         return 1;

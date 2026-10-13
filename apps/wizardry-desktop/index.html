@@ -263,7 +263,6 @@
       };
 
       var els = {};
-      var backendScriptCache = '';
 
       function initElements() {
         els = {
@@ -317,80 +316,8 @@
         return !!(window.wizardry && window.wizardry.exec);
       }
 
-      function detectBackendScriptCandidates() {
-        var out = [];
-        try {
-          var pagePath = decodeURIComponent(String(window.location.pathname || ''));
-          var appMarker = '/wizardry-desktop/index.html';
-          var appIdx = pagePath.lastIndexOf(appMarker);
-          if (appIdx >= 0) {
-            out.push(pagePath.slice(0, appIdx) + '/wizardry-desktop/scripts/wizardry-desktop-backend.sh');
-          }
-          var workspaceMarker = '/wizardry-desktop/app/index.html';
-          var workspaceIdx = pagePath.lastIndexOf(workspaceMarker);
-          if (workspaceIdx >= 0) {
-            var rootBase = pagePath.slice(0, workspaceIdx);
-            out.push(rootBase + '/wizardry-desktop/app/scripts/wizardry-desktop-backend.sh');
-            out.push(rootBase + '/wizardry-apps/apps/wizardry-desktop/scripts/wizardry-desktop-backend.sh');
-            if (!state.rootHint) {
-              state.rootHint = rootBase + '/wizardry-apps';
-            }
-          }
-          var repoMarker = '/apps/wizardry-desktop/';
-          var repoIdx = pagePath.lastIndexOf(repoMarker);
-          if (repoIdx >= 0) {
-            state.rootHint = pagePath.slice(0, repoIdx);
-            out.push(state.rootHint + '/apps/wizardry-desktop/scripts/wizardry-desktop-backend.sh');
-          }
-          out.push('scripts/wizardry-desktop-backend.sh');
-          out.push('apps/wizardry-desktop/scripts/wizardry-desktop-backend.sh');
-          out.push('chatroom/scripts/chatroom-backend.sh');
-        } catch (_err) {
-          // ignore
-        }
-        return out.filter(function (value, idx, arr) {
-          return value && arr.indexOf(value) === idx;
-        });
-      }
-
-      function isMissingBackendScriptError(error) {
-        var msg = String(error && error.message ? error.message : error).toLowerCase();
-        return msg.indexOf('wizardry-desktop-backend.sh') >= 0 && (msg.indexOf('no such file') >= 0 || msg.indexOf('cannot open') >= 0);
-      }
-
       function ensureRootHint() {
-        if (state.rootHint) {
-          return state.rootHint;
-        }
-        var candidates = detectBackendScriptCandidates();
-        for (var i = 0; i < candidates.length; i += 1) {
-          var candidate = candidates[i];
-          var marker = '/apps/wizardry-desktop/scripts/wizardry-desktop-backend.sh';
-          var idx = candidate.lastIndexOf(marker);
-          if (idx > 0) {
-            state.rootHint = candidate.slice(0, idx);
-            return state.rootHint;
-          }
-        }
-        return '';
-      }
-
-      function syncRootHintFromBackendPath(scriptPath) {
-        var value = String(scriptPath || '');
-        if (!value || state.rootHint) {
-          return;
-        }
-        var marker = '/apps/wizardry-desktop/scripts/wizardry-desktop-backend.sh';
-        var idx = value.lastIndexOf(marker);
-        if (idx > 0) {
-          state.rootHint = value.slice(0, idx);
-          return;
-        }
-        var workspaceMarker = '/wizardry-desktop/app/scripts/wizardry-desktop-backend.sh';
-        idx = value.lastIndexOf(workspaceMarker);
-        if (idx > 0) {
-          state.rootHint = value.slice(0, idx) + '/wizardry-apps';
-        }
+        return state.rootHint || '';
       }
 
       function execArgv(argv) {
@@ -413,50 +340,13 @@
       }
 
       async function callBackend(action, args) {
-        args = args || [];
-        var candidates = [];
-        if (backendScriptCache) {
-          candidates.push(backendScriptCache);
+        if (!bridgeAvailable()) throw new Error('wizardry bridge unavailable');
+        var result = await execArgv(['__wizardry_host_app_action', action].concat(args || []));
+        if (!result || typeof result.exit_code !== 'number') throw new Error('backend response unavailable');
+        if (result.exit_code !== 0) {
+          throw new Error(String((result.stderr || result.stdout || 'command failed').trim()));
         }
-        detectBackendScriptCandidates().forEach(function (candidate) {
-          if (candidates.indexOf(candidate) < 0) {
-            candidates.push(candidate);
-          }
-        });
-
-        var lastErr;
-        for (var i = 0; i < candidates.length; i += 1) {
-          var scriptPath = candidates[i];
-          try {
-            var argv = ['sh', scriptPath, action].concat(args);
-            var result = await execArgv(argv);
-            if (typeof result !== 'undefined' && result !== null) {
-              if (typeof result.exit_code !== 'undefined' && Number(result.exit_code) !== 0) {
-                throw new Error(String((result.stderr || result.stdout || 'command failed').trim()));
-              }
-            }
-            backendScriptCache = scriptPath;
-            syncRootHintFromBackendPath(scriptPath);
-            return String((result && result.stdout) || '');
-          } catch (error) {
-            lastErr = error;
-            if (!isMissingBackendScriptError(error)) {
-              throw error;
-            }
-          }
-        }
-        if (!candidates.length) {
-          throw new Error('backend command unavailable');
-        }
-        if (bridgeAvailable()) {
-          var fallback = ['sh', '-c', 'root="${WIZARDRY_APPS_ROOT:-}"; if [ -z "$root" ]; then root="${HOME}/git/wizardry-apps"; fi; exec sh "$root/apps/wizardry-desktop/scripts/wizardry-desktop-backend.sh" "$@"', 'wizardry-desktop-backend', action].concat(args);
-          var fallbackResult = await execArgv(fallback);
-          if (typeof fallbackResult !== 'undefined' && fallbackResult !== null && Number(fallbackResult.exit_code || 0) !== 0) {
-            throw new Error(String((fallbackResult.stderr || fallbackResult.stdout || 'command failed').trim()));
-          }
-          return String((fallbackResult && fallbackResult.stdout) || '');
-        }
-        throw lastErr || new Error('backend unavailable');
+        return String(result.stdout || '');
       }
 
       function setText(el, value) {
@@ -1330,10 +1220,7 @@
         if (!command) {
           return;
         }
-        if (typeof navigator === 'undefined' || !navigator.clipboard || !navigator.clipboard.writeText) {
-          return;
-        }
-        navigator.clipboard.writeText(command).catch(function () {});
+        return copyWithFeedback(command, 'Command');
       }
 
       function renderComposer() {
@@ -1771,12 +1658,19 @@
         if (!prefKey) {
           return Promise.resolve();
         }
-        var prefValue = String(value == null ? '' : value);
+        var prefValue = String(value == null ? '' : value).replace(/[\r\n]/g, ' ');
         var run = function () {
-          return callBackend('set-ui-pref', [prefKey, prefValue]).catch(function () {});
+          return callBackend('set-ui-pref', [prefKey, prefValue]).then(function (reply) {
+            var ack = parseKeyValueBlob(reply);
+            if (ack.key !== prefKey || ack.value !== prefValue) throw new Error('Preference write was not acknowledged');
+            return reply;
+          });
         };
-        state.prefWriteQueue = (state.prefWriteQueue || Promise.resolve()).then(run, run);
-        return state.prefWriteQueue;
+        var request = (state.prefWriteQueue || Promise.resolve()).then(run, run);
+        state.prefWriteQueue = request.catch(function (error) {
+          pushActivity('app', 'Preference save failed (' + prefKey + '): ' + (error && error.message ? error.message : String(error)), { section: 'app', status: 'error' });
+        });
+        return request;
       }
 
       function loadRootHint() {
@@ -1794,7 +1688,7 @@
 
       function ensureThemes() {
         if (!Array.isArray(state.themes) || !state.themes.length) {
-          state.themes = ['archmage', 'adept', 'chrono', 'chronomancer', 'conjurer'];
+          state.themes = [state.activeTheme || 'adept'];
         }
         if (state.themes.indexOf(state.activeTheme) < 0) {
           state.activeTheme = state.themes[0] || 'adept';
@@ -1875,27 +1769,54 @@
         options = options || {};
         var persist = options.persist !== false;
         ensureThemes();
-        if (state.themes.indexOf(themeName) < 0) {
-          if (options.allowUnlisted && themeName) {
-            // keep explicitly set custom themes in menu state.
-          } else {
-            themeName = state.themes[0] || 'adept';
-          }
+        if (state.themes.indexOf(themeName) < 0 && !(options.allowUnlisted && themeName)) {
+          themeName = state.themes[0] || 'adept';
         }
-        state.activeTheme = themeName;
-        setThemeStylesheet(themeName);
-        if (persist) {
-          savePreference('theme', themeName);
+        function commitTheme() {
+          state.activeTheme = themeName;
+          setThemeStylesheet(themeName);
+          if (els.themePickerBtn) els.themePickerBtn.textContent = themeLabel(themeName);
+          renderThemeMenu();
+          return true;
         }
-        if (els.themePickerBtn) {
-          els.themePickerBtn.textContent = themeLabel(themeName);
+        if (!persist) return Promise.resolve(commitTheme());
+        // savePreference owns serialization and visible failure reporting.
+        var requestId = state.themeRequestId = (state.themeRequestId || 0) + 1;
+        state.requestedTheme = themeName;
+        return savePreference('theme', themeName).then(commitTheme).catch(function () { return false; }).finally(function () {
+          if (state.themeRequestId === requestId) state.requestedTheme = '';
+        });
+      }
+
+      function handleThemeKey(event) {
+        if (!state.themeMenuOpen && document.activeElement !== els.themePickerBtn) return false;
+        if (event.altKey || event.ctrlKey || event.metaKey) return false;
+        if (event.key === 'Escape' && state.themeMenuOpen) {
+          event.preventDefault();
+          closeThemeMenu(true);
+          return true;
         }
-        renderThemeMenu();
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          cycleTheme(event.key === 'ArrowDown' ? 1 : -1);
+          return true;
+        }
+        if (event.key === 'Home' || event.key === 'End') {
+          event.preventDefault();
+          ensureThemes();
+          applyTheme(state.themes[event.key === 'Home' ? 0 : state.themes.length - 1]);
+          return true;
+        }
+        if (state.themeMenuOpen && event.key.length === 1 && handleThemeTypeahead(event.key)) {
+          event.preventDefault();
+          return true;
+        }
+        return false;
       }
 
       function cycleTheme(step) {
         ensureThemes();
-        var current = state.themes.indexOf(state.activeTheme);
+        var current = state.themes.indexOf(state.requestedTheme || state.activeTheme);
         if (current < 0) {
           current = 0;
         }
@@ -3788,16 +3709,27 @@
         });
       }
 
-      function copyActivityLog() {
-        if (!navigator.clipboard) {
-          return;
+      async function copyWithFeedback(text, label) {
+        try {
+          if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+            throw new Error('Clipboard is unavailable');
+          }
+          await navigator.clipboard.writeText(text);
+          pushActivity('app', label + ' copied', { section: 'app', status: 'ok' });
+          return true;
+        } catch (error) {
+          pushActivity('app', 'Copy failed: ' + (error && error.message ? error.message : String(error)), { section: 'app', status: 'error' });
+          return false;
         }
+      }
+
+      function copyActivityLog() {
         var text = state.activity.casting.concat(state.activity.app, state.activity.output).map(function (row) {
           return timestampForRow(row.ts) + ' ' + row.kind + ' ' + row.text +
             (row.payload && row.payload.app ? (' app=' + row.payload.app) : '') +
             (row.payload && row.payload.source ? (' source=' + row.payload.source) : '');
         }).join('\n');
-        navigator.clipboard.writeText(text).catch(function () {});
+        return copyWithFeedback(text, 'Activity log');
       }
 
       function addSynonym(alias, command) {
@@ -3921,6 +3853,7 @@
         });
 
         document.addEventListener('keydown', function (event) {
+          if (handleThemeKey(event)) return;
           if (event.key === 'Escape') {
             if (state.composer.open) {
               setComposerOpen(false);
@@ -3932,10 +3865,6 @@
             return;
           }
           if (document.activeElement && document.activeElement.tagName === 'INPUT' && event.ctrlKey) {
-            return;
-          }
-          if (state.themeMenuOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            cycleTheme(event.key === 'ArrowDown' ? 1 : -1);
             return;
           }
           if (document.activeElement && document.activeElement.closest('#left-nav')) {
@@ -4652,24 +4581,7 @@
         });
         setDividerListeners();
 
-        document.addEventListener('keydown', function (event) {
-          if (!state.themeMenuOpen) {
-            return;
-          }
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
-            event.preventDefault();
-          }
-          if (event.key === 'Escape') {
-            closeThemeMenu(true);
-          }
-          if (event.key === 'ArrowDown') {
-            cycleTheme(1);
-          } else if (event.key === 'ArrowUp') {
-            cycleTheme(-1);
-          } else if (event.key.length === 1) {
-            handleThemeTypeahead(event.key);
-          }
-        });
+
       }
 
       function removeSynonymFromElement(index) {

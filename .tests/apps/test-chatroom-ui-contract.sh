@@ -45,4 +45,7 @@ if ! grep -F "get-network-info" "$index" >/dev/null 2>&1; then
   exit 1
 fi
 
+node "$root/.tests/apps/test-chatroom-results.mjs" "$index"
+node "$root/.tests/apps/test-chatroom-probe-results.mjs" "$root/apps/chatroom/scripts/chatroom-backend.sh"
+
 printf '%s\n' "chatroom UI contract tests passed"

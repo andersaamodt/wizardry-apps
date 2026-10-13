@@ -10,4 +10,8 @@ function retryWithFallback(maxRetries, delay, fallbackFunction) {
           console.error(`Max retries reached. Fallback to:`, fallbackFunction);
           return await fallbackFunction();
         }
-        await new Promise(resolve => setTimeout(resolve,
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  };
+}
