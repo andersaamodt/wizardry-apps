@@ -73,6 +73,7 @@ jobs:
           APP
             sed -i "s/APP_SLUG/$app/g" "$appdir/AppRun"
             chmod +x "$appdir/AppRun"
+            sh tools/release/stage-appimage-metadata.sh "$app" "$appdir"
             ARCH=x86_64 ./appimagetool "$appdir" "dist/wizardry-$app-x86_64.AppImage"
           done
 
