@@ -59,6 +59,7 @@ jobs:
         with:
           name: hosted-web
           path: dist/hosted-web
+          include-hidden-files: true
 
       - name: Optional deploy to self-host
         if: startsWith(github.ref, 'refs/tags/v')
