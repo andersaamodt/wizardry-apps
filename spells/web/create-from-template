@@ -88,11 +88,11 @@ if [ -d "$SITE_DIR/includes" ]; then
   mv "$SITE_DIR/includes" "$SITE_DIR/site/"
 fi
 
-# Point each site at the shared theme catalog.
+# Keep exported sites usable without the Apps checkout.
 if [ -d "$shared_theme_dir" ]; then
   mkdir -p "$SITE_DIR/site/static"
   rm -rf "$SITE_DIR/site/static/themes"
-  ln -s "$shared_theme_dir" "$SITE_DIR/site/static/themes"
+  cp -R "$shared_theme_dir" "$SITE_DIR/site/static/themes"
 fi
 
 if [ -f "$template_dir/wizardry-server-requirements.conf" ]; then

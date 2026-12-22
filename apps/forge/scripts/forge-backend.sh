@@ -1673,6 +1673,10 @@ is_valid_wizardry_runtime_dir() {
 }
 
 resolve_runtime_wizardry_dir() {
+  if is_valid_wizardry_runtime_dir "$SCRIPT_DIR/../wizardry-runtime"; then
+    printf '%s\n' "$SCRIPT_DIR/../wizardry-runtime"
+    return 0
+  fi
   inherited=${1-}
 
   if is_valid_wizardry_runtime_dir "$inherited"; then
@@ -8002,6 +8006,13 @@ cmd_serve_hosted_web() {
       web_log="$root/_tmp/workbench/log/hosted-web/$site_name-web-wizardry.log"
       mkdir -p "$(dirname "$web_log")"
 
+      wizardry_dir=$(resolve_runtime_wizardry_dir "${WIZARDRY_DIR-}")
+      if is_valid_wizardry_runtime_dir "$wizardry_dir"; then
+        PATH=$(wizardry_spell_path "$wizardry_dir" "$PATH")
+        export PATH
+      else
+        wizardry_dir=$root
+      fi
       command -v web-wizardry >/dev/null 2>&1 || {
         printf '%s\n' "forge-backend: web-wizardry is required to serve hosted web targets" >&2
         exit 1
@@ -8013,10 +8024,10 @@ cmd_serve_hosted_web() {
 
       if ! (
         if [ ! -d "$site_dir" ]; then
-          WIZARDRY_DIR="$root" create-from-template "$site_name" "$slug"
+          WIZARDRY_DIR="$wizardry_dir" create-from-template "$site_name" "$slug"
         fi
-        WIZARDRY_DIR="$root" web-wizardry build "$site_name"
-        WIZARDRY_DIR="$root" web-wizardry serve "$site_name"
+        WIZARDRY_DIR="$wizardry_dir" web-wizardry build "$site_name"
+        WIZARDRY_DIR="$wizardry_dir" web-wizardry serve "$site_name"
       ) >"$web_log" 2>&1; then
         printf '%s\n' "forge-backend: hosted web serve failed (see log: $web_log)" >&2
         exit 1

@@ -4,6 +4,7 @@ set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
 
+test ! -e "$ROOT_DIR/.github/workflows/sync-from-wizardry.yml"
 for wf in \
   ci-lint.yml \
   ci-tests.yml \
@@ -12,8 +13,7 @@ for wf in \
   build-mobile.yml \
   build-hosted-web.yml \
   build-godot.yml \
-  release.yml \
-  sync-from-wizardry.yml
+  release.yml
  do
   [ -f "$ROOT_DIR/.github/workflows/$wf" ] || {
     printf '%s\n' "missing workflow: $wf" >&2

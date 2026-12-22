@@ -50,9 +50,8 @@
 - Use `spells/.arcana/wizardry-apps/wizardry-apps web-admin` for web app administration.
 - Use `spells/.arcana/wizardry-apps/wizardry-apps desktop-admin` for desktop app administration.
 - Use `spells/.arcana/wizardry-apps/wizardry-apps mobile-admin` for mobile app administration.
-- Use `tools/sync-from-wizardry.sh` for all upstream imports from `~/.wizardry`.
-- No other import path is considered canonical.
-- The sync preserves local `apps/.host` ownership for native desktop and mobile hosts.
+- Stage shared web commands with `tools/release/stage-wizardry.sh` and the reviewed revision in `tools/release/wizardry-revision`.
+- Keep templates, adapters, apps and native hosts in Apps. Never mirror upstream directories.
 
 ## Authoring Style For AI Docs
 - Keep docs as flat bullet lists.

@@ -137,6 +137,9 @@ forge_bundle_input_hash() {
     printf 'host_build_signature=%s\n' "$host_build_signature"
     printf 'host_src=%s\n' "$(hash_path_sha256 "$root/apps/.host/macos/main.m")"
     printf 'forge_app=%s\n' "$(hash_path_sha256 "$root/apps/forge")"
+    for item in tools/release/wizardry-revision tools/release/stage-wizardry.sh templates/web spells/web spells/.arcana/web-wizardry; do
+      printf '%s=%s\n' "$item" "$(hash_path_sha256 "$root/$item")"
+    done
     printf 'themes=%s\n' "$(hash_path_sha256 "$root/templates/web/.themes")"
     printf 'shared=%s\n' "$(hash_path_sha256 "$root/apps/.host/shared")"
     printf 'core_include=%s\n' "$(hash_path_sha256 "$root/runtime/core/include")"
@@ -330,6 +333,7 @@ for entry in "$root/apps/forge"/* "$root/apps/forge"/.[!.]* "$root/apps/forge"/.
 done
 mkdir -p "$resources_dir/forge/themes"
 cp -R "$root/templates/web/.themes/." "$resources_dir/forge/themes/"
+sh "$root/tools/release/stage-wizardry.sh" "${WIZARDRY_CORE_CHECKOUT:-$HOME/.wizardry}" "$resources_dir/forge/wizardry-runtime"
 mkdir -p "$resources_dir/forge/.host"
 cp -R "$root/apps/.host/shared" "$resources_dir/forge/.host/"
 cp -R "$root/apps/.host/shared" "$resources_dir/.host/"

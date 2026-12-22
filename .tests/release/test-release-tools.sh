@@ -99,35 +99,25 @@ grep -Fx "fallback icon" "$partial_icon_res/mipmap-mdpi/ic_launcher.png" >/dev/n
 grep -Fx "fallback icon" "$partial_icon_res/mipmap-mdpi/ic_launcher_round.png" >/dev/null
 grep -Fx "generated icon" "$partial_icon_res/mipmap-hdpi/ic_launcher.png" >/dev/null
 
-sync_source="$tmp_dir/sync-source"
-sync_target="$tmp_dir/sync-target"
-mkdir -p \
-  "$sync_source/spells/web" \
-  "$sync_source/spells/.arcana/web-wizardry" \
-  "$sync_source/web" \
-  "$sync_source/apps/.host" \
-  "$sync_source/apps/forge" \
-  "$sync_source/.tests/web" \
-  "$sync_source/.tests/.arcana/web-wizardry" \
-  "$sync_target/apps/.host"
-printf '%s\n' "site spell" > "$sync_source/spells/web/site-spell"
-printf '%s\n' "arcana spell" > "$sync_source/spells/.arcana/web-wizardry/install"
-printf '%s\n' "web page" > "$sync_source/web/index.html"
-printf '%s\n' "source host should not sync" > "$sync_source/apps/.host/source-host.txt"
-printf '%s\n' "forge app" > "$sync_source/apps/forge/app.txt"
-printf '%s\n' "web test" > "$sync_source/.tests/web/test-web"
-printf '%s\n' "arcana test" > "$sync_source/.tests/.arcana/web-wizardry/test-arcana"
-printf '%s\n' "local host stays local" > "$sync_target/apps/.host/local-host.txt"
-
-sh "$ROOT_DIR/tools/sync-from-wizardry.sh" "$sync_source" "$sync_target" > "$tmp_dir/sync.out"
-[ -f "$sync_target/spells/web/site-spell" ]
-[ -f "$sync_target/spells/.arcana/web-wizardry/install" ]
-[ -f "$sync_target/templates/web/index.html" ]
-[ -f "$sync_target/apps/forge/app.txt" ]
-[ -f "$sync_target/.tests/web/test-web" ]
-[ -f "$sync_target/.tests/.arcana/web-wizardry/test-arcana" ]
-[ -f "$sync_target/apps/.host/local-host.txt" ]
-[ ! -e "$sync_target/apps/.host/source-host.txt" ]
+# A missing pin must fail before any files are staged.
+git init -q "$tmp_dir/empty-core"
+if sh "$ROOT_DIR/tools/release/stage-wizardry.sh" "$tmp_dir/empty-core" "$tmp_dir/invalid" 2>/dev/null; then
+  exit 1
+fi
+[ ! -e "$tmp_dir/invalid" ]
+core=${WIZARDRY_CORE_CHECKOUT:-$HOME/.wizardry}
+pin=$(cat "$ROOT_DIR/tools/release/wizardry-revision")
+if git -C "$core" cat-file -e "$pin^{commit}" 2>/dev/null; then
+  for copy in one two; do
+    sh "$ROOT_DIR/tools/release/stage-wizardry.sh" "$core" "$tmp_dir/$copy"
+    (cd "$tmp_dir/$copy" && shasum -a 256 -c SHA256SUMS >/dev/null)
+  done
+  cmp "$tmp_dir/one/SHA256SUMS" "$tmp_dir/two/SHA256SUMS"
+  cmp "$ROOT_DIR/spells/web/create-from-template" "$tmp_dir/one/spells/web/create-from-template"
+  git -C "$core" show "$pin:spells/web/build" | cmp - "$tmp_dir/one/spells/web/build"
+  test -x "$tmp_dir/one/spells/cantrips/colors"
+  test -x "$tmp_dir/one/spells/cantrips/menu"
+fi
 
 deploy_bundle="$tmp_dir/deploy-bundle"
 mkdir -p "$deploy_bundle"
